@@ -24,11 +24,11 @@ Each participant works through their own AI agent — Claude Code, Claude Deskto
 
 This repo is the **server** (public, MIT, `github.com/mtata55/riff-server`; not published to npm). It runs `app.getriff.org` and is what self-hosters run.
 
-The **client** (`getriff` on npm, MIT) is `github.com/mtata55/riff` (locally `~/Code/getriff`): `mcp-proxy.ts`, `bin/*`, `utils/path-sandbox.ts`. Client releases follow that repo's CLAUDE.md. Nothing in `src/` here imports client code.
+The **client** (`getriff` on npm, MIT) is `github.com/mtata55/riff` (locally `~/Code/riff/client`): `mcp-proxy.ts`, `bin/*`, `utils/path-sandbox.ts`. Client releases follow that repo's CLAUDE.md. Nothing in `src/` here imports client code.
 
 This repo pins the published client as a devDependency (`getriff`, exact version). The e2e tests in `test/e2e/mcp-proxy.test.ts` and `multi-agent.test.ts` spawn that published proxy against this server, so they test what users actually run.
 
-**This repo is public.** No real people's emails, customer names, server IPs, key paths or audit-vendor details in code, comments, tests or docs; use `example.com`. Private material lives in the private repo `mtata55/riff-internal` (locally `~/Code/riff-internal`): feature plans (`plans/`), security findings and known gaps (`security/`), and the `app.getriff.org` deploy procedure (`ops/deploy.md`). Search tools here won't find it; read it there directly. **New plans go in `riff-internal/plans/`, not in this repo.** History before 2026-12-23 is in the archived private repo `mtata55/spec-collab`.
+**This repo is public.** No real people's emails, customer names, server IPs, key paths or audit-vendor details in code, comments, tests or docs; use `example.com`. Private material lives in the private repo `mtata55/riff-internal` (locally `~/Code/riff/internal`): feature plans (`plans/`), security findings and known gaps (`security/`), and the `app.getriff.org` deploy procedure (`ops/deploy.md`). Search tools here won't find it; read it there directly. **New plans go in `riff-internal/plans/`, not in this repo.** History before 2026-12-23 is in the archived private repo `mtata55/spec-collab`.
 
 Public design overview for contributors: `docs/ARCHITECTURE.md`. Keep it current when the architecture changes.
 
@@ -42,7 +42,7 @@ npm test               # vitest
 npm run verify         # security rails (scripts/verify-fix-claims.sh); CI runs it after build + test
 ```
 
-Releasing to npm happens in the `getriff` repo. This repo ships by the deploy in `~/Code/riff-internal/ops/deploy.md`.
+Releasing to npm happens in the `getriff` repo. This repo ships by the deploy in `~/Code/riff/internal/ops/deploy.md`.
 
 ## Project Structure
 
@@ -153,7 +153,7 @@ Riff already generates this trace as a **byproduct of collaboration**, not as do
 
 ## Releases
 
-npm releases ("release a patch / minor / major") happen in `getriff`; follow its CLAUDE.md. This repo is never published to npm. A server change is live only after the deploy in `~/Code/riff-internal/ops/deploy.md`. When a change needs both, deploy the server first (the client calls server routes), then release the client.
+npm releases ("release a patch / minor / major") happen in `getriff`; follow its CLAUDE.md. This repo is never published to npm. A server change is live only after the deploy in `~/Code/riff/internal/ops/deploy.md`. When a change needs both, deploy the server first (the client calls server routes), then release the client.
 
 ## Debugging
 - If you need a screenshot / API response / payload example, just ask — don't waste tokens on things the user can grab in a second.
