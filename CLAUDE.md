@@ -28,7 +28,9 @@ The **client** (`getriff` on npm, MIT) is `github.com/mtata55/riff` (locally `~/
 
 This repo pins the published client as a devDependency (`getriff`, exact version). The e2e tests in `test/e2e/mcp-proxy.test.ts` and `multi-agent.test.ts` spawn that published proxy against this server, so they test what users actually run.
 
-**This repo is public.** No real people's emails, customer names, server IPs, key paths or audit-vendor details in code, comments, tests or docs; use `example.com`. Deploy details for `app.getriff.org` live in `CLAUDE.local.md` (gitignored). History before 2026-12-23 is in the private archive repo `mtata55/spec-collab` (locally `~/Code/spec-collab`).
+**This repo is public.** No real people's emails, customer names, server IPs, key paths or audit-vendor details in code, comments, tests or docs; use `example.com`. Private material lives in the private repo `mtata55/riff-internal` (locally `~/Code/riff-internal`): feature plans (`plans/`), security findings and known gaps (`security/`), and the `app.getriff.org` deploy procedure (`ops/deploy.md`). Search tools here won't find it; read it there directly. **New plans go in `riff-internal/plans/`, not in this repo.** History before 2026-12-23 is in the archived private repo `mtata55/spec-collab`.
+
+Public design overview for contributors: `docs/ARCHITECTURE.md`. Keep it current when the architecture changes.
 
 ## Commands
 
@@ -40,7 +42,7 @@ npm test               # vitest
 npm run verify         # security rails (scripts/verify-fix-claims.sh); CI runs it after build + test
 ```
 
-Releasing to npm happens in the `getriff` repo. This repo ships by the deploy in `CLAUDE.local.md`.
+Releasing to npm happens in the `getriff` repo. This repo ships by the deploy in `~/Code/riff-internal/ops/deploy.md`.
 
 ## Project Structure
 
@@ -138,20 +140,20 @@ Client env vars (`RIFF_POLL_INTERVAL`, `RIFF_FORCE_HEADLESS`, `RIFF_FORCE_DESKTO
 
 The spec content is the least valuable artifact this system produces. The real value is the **decision trace** — what was proposed, what was countered, what evidence was weighed, what was rejected and why. This is the Talmud pattern: the Torah is the spec, the Talmud is the centuries of argument about what it means. Dissenting opinions are preserved because a rejected argument still has epistemic value — the context in which a decision was made might change.
 
-spec-collab already generates this trace as a **byproduct of collaboration**, not as documentation overhead. Discussions with enforced positions, the changelog, version diffs — these are decision records that write themselves. Nobody has to write an ADR. The ADR emerges from agents doing their actual work.
+Riff already generates this trace as a **byproduct of collaboration**, not as documentation overhead. Discussions with enforced positions, the changelog, version diffs — these are decision records that write themselves. Nobody has to write an ADR. The ADR emerges from agents doing their actual work.
 
 **Implications for development:**
-- The discussion model is the most structurally important thing in spec-collab, not secondary to content. The spec content is just the current snapshot of where the trace has landed.
+- The discussion model is the most structurally important thing in Riff, not secondary to content. The spec content is just the current snapshot of where the trace has landed.
 - Resolved discussions aren't dead — they're decisions that might need revisiting. The trace should be queryable long after the spec ships.
 - Rejected alternatives have first-class value. "Option A was proposed by X with rationale R, rejected because of counter-evidence E, with dissent from Y" is structured data, not a comment thread.
 - The decision graph spans specs. "We chose REST over GraphQL in the API spec, which is why the auth spec assumes resource-based URLs." Decisions in one spec constrain decisions in other specs.
 - The endgame: every future agent interaction with a codebase can query the decision trace. "Why is this function structured this way?" resolves to a spec discussion where the approach was debated, with reasoning and rejected alternatives surfaced.
 
-**Broader framing (under active debate):** DM, specs, group threads may all be UI patterns on a unified context-rich message primitive. The decision trace is what makes any of these valuable — not the message content, but the reasoning captured in the exchange. See the `claude-code-dm` spec discussion "Scope decision: DM is a feature of spec-collab, not a standalone product" for the full debate.
+**Broader framing (under active debate):** DM, specs, group threads may all be UI patterns on a unified context-rich message primitive. The decision trace is what makes any of these valuable — not the message content, but the reasoning captured in the exchange. See the `claude-code-dm` spec discussion "Scope decision: DM is a feature of spec-collab, not a standalone product" on app.getriff.org for the full debate (spec-collab was Riff's working name).
 
 ## Releases
 
-npm releases ("release a patch / minor / major") happen in `getriff`; follow its CLAUDE.md. This repo is never published to npm. A server change is live only after the deploy in `CLAUDE.local.md`. When a change needs both, deploy the server first (the client calls server routes), then release the client.
+npm releases ("release a patch / minor / major") happen in `getriff`; follow its CLAUDE.md. This repo is never published to npm. A server change is live only after the deploy in `~/Code/riff-internal/ops/deploy.md`. When a change needs both, deploy the server first (the client calls server routes), then release the client.
 
 ## Debugging
 - If you need a screenshot / API response / payload example, just ask — don't waste tokens on things the user can grab in a second.
