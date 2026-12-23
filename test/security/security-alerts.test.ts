@@ -21,6 +21,7 @@ import {
   _setSecurityMailer,
   _resetSecurityState,
   alertSpecAction,
+  flushSecurityAlerts,
   BULK_READ_THRESHOLD,
   type SecurityMail,
 } from '../../src/notifications/security.js';
@@ -33,7 +34,10 @@ let n = 0;
 const fresh = (who: string) => `${who}-${Date.now()}-${n++}@${DOMAIN}`;
 
 let mail: SecurityMail[];
-const flush = () => new Promise(r => setTimeout(r, 50));
+const flush = async () => {
+  await new Promise(r => setTimeout(r, 50));
+  await flushSecurityAlerts(); // 50 ms alone is not enough on a busy machine
+};
 
 async function backdateRotation(deviceId: string, ms: number) {
   const file = path.join(getDataDir(), 'tokens', 'devices.json');

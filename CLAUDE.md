@@ -17,7 +17,7 @@ Each participant works through their own AI agent — Claude Code, Claude Deskto
 - **Resend** for transactional email
 - **AWS S3 SDK** (Cloudflare R2) for media attachments
 - **proper-lockfile** for atomic filesystem ops
-- **Preact** (CDN, no build step) for web UI
+- **Preact** (vendored in `public/vendor/`, no build step) for web UI
 - **Vitest** for tests (530 tests across 45 files)
 
 ## Repos: server here, client in `getriff`
@@ -116,12 +116,12 @@ Client-side keystore (in `getriff`): `~/.riff/keys/{host}/credentials.json` at m
 - `RIFF_JWT_PRIVATE_KEY`, `RIFF_JWT_PUBLIC_KEY` — **required in prod** for JWT sign/verify
 - `RIFF_JWT_ISSUER` — default `https://app.getriff.org`
 - `RIFF_JWT_AUDIENCE` — default `riff-api`
-- `RIFF_ALLOWED_DOMAIN` — restrict signups to a specific email domain
-- `RIFF_SELF_SIGNUP` — set to `false` to disable self-serve signup
+- `RIFF_ALLOWED_DOMAIN` — only this email domain may use the server; its members can join without an invite
+- `RIFF_SELF_SIGNUP` — off unless `true` or `1`. When off, `src/auth/signup-policy.ts` decides who may create an account
 - `RESEND_API_KEY` — transactional email; no-op if unset
 - `RIFF_FROM_EMAIL` — default `notifications@riff.dev`
 - `RIFF_EMAIL_ALLOWLIST`, `RIFF_EMAIL_DENYLIST` — CSV, filter email sends (e.g., block test.com in prod)
-- `RIFF_ADMIN_EMAIL` — recipient for vendor-drift alerts (known-vendor OAuth redirect_uri rejected by allowlist); alerts no-op if unset
+- `RIFF_ADMIN_EMAIL` — may always create an account (first user on a new server); recipient for vendor-drift alerts (known-vendor OAuth redirect_uri rejected by allowlist); alerts no-op if unset
 - `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` — federated Google login
 - `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` — federated GitHub login
 - R2/S3: standard AWS SDK env vars for media storage

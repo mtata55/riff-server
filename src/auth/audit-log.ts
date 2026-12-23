@@ -26,6 +26,7 @@ export type AuditEvent =
   | 'device_authorized'
   | 'federation_success'
   | 'federation_mismatch'
+  | 'signup_denied'
   | 'bootstrap_used'
   | 'dcr_register'
   | 'security_alert';

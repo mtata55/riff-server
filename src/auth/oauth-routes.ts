@@ -53,6 +53,7 @@ import {
 } from './web-session.js';
 import { findOrCreateUserFromFederation, findUserByEmail, findUserById, createUser } from '../store/user-store.js';
 import * as inviteStore from '../store/invite-store.js';
+import { isSelfSignupEnabled, mayCreateAccount } from './signup-policy.js';
 import { logAudit } from './audit-log.js';
 import { requestCode as requestEmailOtp, verifyCode as verifyEmailOtp } from './email-otp.js';
 import { parseScopes, ALL_SCOPES, DEFAULT_CLI_SCOPES, SCOPES, type Scope } from './scopes.js';
@@ -78,10 +79,6 @@ function getBaseUrl(req: Request): string {
   if (process.env.RIFF_BASE_URL) return process.env.RIFF_BASE_URL;
   const proto = (req.headers['x-forwarded-proto'] as string) || req.protocol;
   return `${proto}://${req.get('host')}`;
-}
-
-function isSelfSignupEnabled(): boolean {
-  return process.env.RIFF_SELF_SIGNUP !== 'false';
 }
 
 function deviceLabelFromUA(ua: string | undefined): string {
@@ -1296,6 +1293,21 @@ export function registerOAuthRoutes(app: Express): void {
       return;
     }
 
+    // Every flow below creates an account for an unknown email, so the signup
+    // policy is enforced once, here. Existing users always pass.
+    if (!(await findUserByEmail(identity.primaryEmail)) && !(await mayCreateAccount(identity.primaryEmail))) {
+      await logAudit({
+        event: 'signup_denied',
+        email: identity.primaryEmail,
+        provider,
+        ip,
+        reason: 'self_signup_disabled',
+        meta: { context: context.kind },
+      });
+      res.status(403).setHeader('Content-Type', 'text/html').send(renderSignupDeniedPage(identity.primaryEmail));
+      return;
+    }
+
     if (context.kind === 'cli_device') {
       // The user came in via the device flow — find or create the user, then
       // link the user_code to them so the polling client can complete.
@@ -1588,6 +1600,15 @@ function renderUpgradePage(): string {
      <p class="muted">A browser window will open. Sign in with the same email you used before, and your CLI will pick up where it left off.</p>
      <hr class="divider">
      <p class="muted">Why? Static keys had no recourse if they leaked. The new flow uses short-lived tokens that you can revoke per device. Reasoning at <a href="https://datatracker.ietf.org/doc/html/rfc6750">RFC 6750</a>.</p>`,
+  );
+}
+
+function renderSignupDeniedPage(email: string): string {
+  return pageShell(
+    'Invite needed',
+    `<h2>This Riff server is invite-only.</h2>
+     <p>You signed in as <strong>${escapeHtml(email)}</strong>, which has no account or pending invite here.</p>
+     <p class="muted">Ask someone on this server to invite that address, then sign in again.</p>`,
   );
 }
 

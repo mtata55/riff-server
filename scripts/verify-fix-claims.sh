@@ -229,4 +229,22 @@ n=$(cat dist/rest/routes.js dist/mcp/tools.js | grep -o "alertSpecAction(" | wc 
 [ "$n" -ge 4 ] || fail "finalize/rollback alerts missing on REST or MCP ($n, expected >= 4) (G3)"
 test -f test/security/security-alerts.test.ts || fail "G1-G3 regression tests deleted"
 
+# Self-signup fails closed, and the policy runs in the shared sign-in callback
+# before any flow can create an account (not only on the /signup pages).
+grep -q "value === 'true' || value === '1'" dist/auth/signup-policy.js || fail "self-signup is no longer opt-in"
+if grep -rq "RIFF_SELF_SIGNUP !==" dist; then fail "self-signup defaults to on"; fi
+gate=$(grep -n 'await mayCreateAccount(' "$OAUTH_ROUTES" | head -1 | cut -d: -f1 || true)
+flow=$(grep -n "context.kind === 'cli_device'" "$OAUTH_ROUTES" | head -1 | cut -d: -f1 || true)
+[ -n "$gate" ] && [ -n "$flow" ] && [ "$gate" -lt "$flow" ] || fail "sign-in callback no longer enforces the signup policy first"
+test -f test/security/signup-policy.test.ts || fail "signup policy tests deleted"
+
+# The web UI runs only code and fonts served by this server, unmodified.
+if grep -nE "(src|href)=[\"'](https?:)?//|@import|url\([\"']?(https?:)?//|(from|import\()[[:space:]]*[\"'](https?:)?//" \
+     public/index.html public/app.js public/style.css public/vendor/fonts.css; then
+  fail "web UI loads a third-party resource"
+fi
+(cd public/vendor && shasum -a 256 -c SHA256SUMS >/dev/null) || fail "a file in public/vendor does not match SHA256SUMS"
+n=$(find public/vendor -type f ! -name SHA256SUMS | wc -l | tr -d ' ')
+[ "$n" -eq "$(wc -l < public/vendor/SHA256SUMS | tr -d ' ')" ] || fail "public/vendor has files missing from SHA256SUMS"
+
 echo "verify-fix-claims: OK"

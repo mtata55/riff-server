@@ -1,4 +1,4 @@
-import { html, render, useState, useEffect, useCallback, useRef } from 'https://unpkg.com/htm@3/preact/standalone.module.js';
+import { html, render, useState, useEffect, useCallback, useRef } from '/vendor/htm-preact-3.1.1.module.js';
 
 const API = '/api';
 
@@ -149,7 +149,7 @@ function wrapBoxDrawing(md) {
   return result.join('\n');
 }
 
-// Markdown renderer (uses marked + DOMPurify via CDN, loaded in index.html).
+// Markdown renderer (uses marked + DOMPurify from /vendor, loaded in index.html).
 // Every markdown render in this app flows through here, and every caller hands
 // the result to dangerouslySetInnerHTML — so this function is the single
 // chokepoint where untrusted markdown becomes DOM. DOMPurify.sanitize() runs on
