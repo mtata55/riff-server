@@ -19,3 +19,19 @@ jobs:
       - run: npm run build
       - run: npm test -- --run
       - run: npm run verify
+
+  selfhost:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash -n selfhost/riff && shellcheck -S warning selfhost/riff
+      - run: docker build -t riff-server:local .
+      - name: Image starts read-only, as a non-root user, with no capabilities
+        run: |
+          docker run -d --name riff --read-only --tmpfs /tmp --cap-drop ALL -v data:/data riff-server:local
+          for i in $(seq 1 20); do
+            docker exec riff node -e "fetch('http://127.0.0.1:3100/api/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))" && break
+            [ "$i" = 20 ] && { docker logs riff; exit 1; }
+            sleep 1
+          done
+          test "$(docker exec riff id -u)" != 0

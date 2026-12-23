@@ -1,0 +1,39 @@
+#cloud-config
+# Paste into "Add initialization scripts" when creating an Ubuntu 24.04 droplet
+# (2 GB memory recommended), with an SSH key selected. Then SSH in and run:
+#   sudo riff setup
+#
+# Contains no secrets, and must not: any program on the droplet can read this
+# text. Only someone with your SSH key can run setup, so nobody else can claim
+# the server first. Nothing listens on the web ports until setup has run.
+package_update: true
+package_upgrade: true
+packages: [docker.io, docker-buildx, docker-compose-v2, git, curl, openssl, ufw, unattended-upgrades]
+ssh_pwauth: false
+write_files:
+  - path: /etc/apt/apt.conf.d/52riff
+    content: |
+      APT::Periodic::Update-Package-Lists "1";
+      APT::Periodic::Unattended-Upgrade "1";
+      Unattended-Upgrade::Automatic-Reboot "true";
+      Unattended-Upgrade::Automatic-Reboot-Time "04:00";
+runcmd:
+  - |
+    set -eu
+    ufw default deny incoming
+    ufw allow 22/tcp
+    ufw allow 80/tcp
+    ufw allow 443
+    ufw --force enable
+    # Small droplets run out of memory during the build without swap.
+    if [ "$(awk '/MemTotal/ {print $2}' /proc/meminfo)" -lt 3000000 ] && [ ! -e /swapfile ]; then
+      fallocate -l 2G /swapfile
+      chmod 600 /swapfile
+      mkswap /swapfile
+      swapon /swapfile
+      echo '/swapfile none swap sw 0 0' >> /etc/fstab
+    fi
+    systemctl enable --now docker
+    git clone https://github.com/mtata55/riff-server.git /opt/riff
+    ln -s /opt/riff/selfhost/riff /usr/local/bin/riff
+    echo 'Riff is ready to set up. Run: sudo riff setup' > /etc/motd

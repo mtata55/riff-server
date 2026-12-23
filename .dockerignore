@@ -1,5 +1,8 @@
-node_modules
-src
-test
-*.ts
-.git
+# Allowlist: only what the Dockerfile copies can enter the build, so secrets
+# and local data never do.
+*
+!package.json
+!package-lock.json
+!tsconfig.json
+!src
+!public

@@ -1,0 +1,278 @@
+#!/usr/bin/env bash
+# Install and run a Riff server on one Linux machine.
+#   riff setup            ask for settings, start the server, check it
+#   riff doctor           check security and health; exits 1 if anything fails
+#   riff backup           save all data to /var/backups/riff
+#   riff restore FILE     replace all data with a backup
+#   riff update [REF]     back up, move to REF (default origin/main), roll back on failure
+#   riff logs | status
+set -euo pipefail
+umask 077
+
+ENV_FILE=/etc/riff/riff.env
+BACKUP_DIR=/var/backups/riff
+KEEP_BACKUPS=14
+HERE=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
+REPO=$(dirname "$HERE")
+
+die() { echo "Error: $*" >&2; exit 1; }
+compose() { docker compose --env-file "$ENV_FILE" -f "$HERE/compose.yaml" "$@"; }
+# Values are written single-quoted, one per line.
+setting() { [ -f "$ENV_FILE" ] || return 0; sed -n "s/^$1='\(.*\)'\$/\1/p" "$ENV_FILE" | tail -1; }
+need_setup() { [ -f "$ENV_FILE" ] || die "not set up yet. Run: sudo riff setup"; }
+
+# ask VAR "Question" [default] [secret|optional|secret_optional]
+ask() {
+  local var=$1 question=$2 default=${3:-} mode=${4:-} answer
+  while :; do
+    if [[ "$mode" == secret* ]]; then
+      read -rsp "$question${default:+ [keep current]}: " answer || die "no input"; echo
+    else
+      read -rp "$question${default:+ [$default]}: " answer || die "no input"
+    fi
+    answer=${answer:-$default}
+    if [[ "$answer" == *[\'\"\\]* ]]; then echo "  Quotes and backslashes are not allowed."; continue; fi
+    if [ -n "$answer" ] || [[ "$mode" == *optional ]]; then break; fi
+    echo "  This one is required."
+  done
+  printf -v "$var" '%s' "$answer"
+}
+
+cmd_setup() {
+  local c domain email client_id client_secret allowed resend from priv pub tmp
+  for c in docker curl openssl git tar; do command -v "$c" >/dev/null || die "$c is not installed"; done
+  docker compose version >/dev/null 2>&1 || die "the Docker Compose plugin is not installed"
+
+  echo "Point your domain's DNS at this server before you continue."
+  while :; do
+    ask domain "Domain (e.g. riff.example.com)" "$(setting RIFF_DOMAIN)"
+    domain=${domain,,}
+    [[ "$domain" =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ ]] && break
+    echo "  Enter only the name, without https:// or a path."
+  done
+  while :; do
+    ask email "Your email (first user; must match your Google account)" "$(setting RIFF_ADMIN_EMAIL)"
+    [[ "$email" =~ ^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$ ]] && break
+    echo "  That is not an email address."
+  done
+  cat <<EOF
+
+Create a Google OAuth client: https://console.cloud.google.com/apis/credentials
+  Application type:         Web application
+  Authorized redirect URI:  https://$domain/oauth/google/callback
+
+EOF
+  ask client_id "Google client ID" "$(setting GOOGLE_CLIENT_ID)"
+  ask client_secret "Google client secret (hidden)" "$(setting GOOGLE_CLIENT_SECRET)" secret
+  ask allowed "Only allow one email domain, e.g. example.com (Enter for none)" "$(setting RIFF_ALLOWED_DOMAIN)" optional
+  allowed=${allowed,,}
+  if [ -n "$allowed" ] && [ "${email##*@}" != "$allowed" ]; then die "$email is outside $allowed, so you could not sign in"; fi
+  ask resend "Resend API key, for invite and security emails (hidden, Enter to skip)" "$(setting RESEND_API_KEY)" secret_optional
+  from=$(setting RIFF_FROM_EMAIL)
+  if [ -n "$resend" ]; then ask from "Send email from" "${from:-riff@$domain}"; fi
+
+  # Keep existing keys: new ones would sign everyone out.
+  priv=$(setting RIFF_JWT_PRIVATE_KEY); pub=$(setting RIFF_JWT_PUBLIC_KEY)
+  if [ -z "$priv" ] || [ -z "$pub" ]; then
+    local pem
+    pem=$(openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256)
+    priv=$(awk '{printf "%s\\n", $0}' <<<"$pem")
+    pub=$(openssl pkey -pubout <<<"$pem" | awk '{printf "%s\\n", $0}')
+  fi
+
+  mkdir -p "$(dirname "$ENV_FILE")"
+  tmp=$(mktemp "$ENV_FILE.XXXXXX")
+  cat > "$tmp" <<EOF
+# Written by 'riff setup'. Contains secrets. Rerun setup to change these.
+RIFF_DOMAIN='$domain'
+RIFF_BASE_URL='https://$domain'
+RIFF_JWT_ISSUER='https://$domain'
+RIFF_JWT_PRIVATE_KEY='$priv'
+RIFF_JWT_PUBLIC_KEY='$pub'
+RIFF_ADMIN_EMAIL='$email'
+RIFF_SELF_SIGNUP='false'
+RIFF_ALLOWED_DOMAIN='$allowed'
+GOOGLE_CLIENT_ID='$client_id'
+GOOGLE_CLIENT_SECRET='$client_secret'
+RESEND_API_KEY='$resend'
+RIFF_FROM_EMAIL='$from'
+EOF
+  chmod 600 "$tmp"; mv "$tmp" "$ENV_FILE"
+
+  echo "Building and starting Riff. The first build takes a few minutes."
+  compose up -d --build --wait || die "Riff did not start. See: sudo riff logs"
+  install_backup_timer
+  cmd_backup
+  cmd_doctor
+  echo
+  echo "Sign in at https://$domain as $email. Others join when you message them or add them to a group or spec."
+}
+
+install_backup_timer() {
+  [ -d /run/systemd/system ] || return 0
+  cat > /etc/systemd/system/riff-backup.service <<EOF
+[Unit]
+Description=Back up Riff data
+[Service]
+Type=oneshot
+ExecStart=$HERE/riff backup
+EOF
+  cat > /etc/systemd/system/riff-backup.timer <<'EOF'
+[Unit]
+Description=Back up Riff data every night
+[Timer]
+OnCalendar=*-*-* 02:30
+RandomizedDelaySec=20m
+Persistent=true
+[Install]
+WantedBy=timers.target
+EOF
+  chmod 644 /etc/systemd/system/riff-backup.*
+  systemctl daemon-reload
+  systemctl enable -q --now riff-backup.timer
+}
+
+data_path() { docker volume inspect riff_data --format '{{.Mountpoint}}'; }
+
+cmd_backup() {
+  need_setup
+  local dir file ok=0
+  dir=$(data_path)
+  mkdir -p "$BACKUP_DIR"; chmod 700 "$BACKUP_DIR"
+  file="$BACKUP_DIR/riff-$(date -u +%Y%m%dT%H%M%SZ)-$$.tgz"
+  # Pause for a consistent copy; always resume.
+  if [ -n "$(compose ps -q --status running riff)" ]; then
+    trap 'compose unpause riff >/dev/null 2>&1 || true' EXIT
+    compose pause riff >/dev/null 2>&1
+  fi
+  tar -czf "$file.part" -C "$dir" . && ok=1
+  compose unpause riff >/dev/null 2>&1 || true
+  trap - EXIT
+  [ "$ok" = 1 ] || { rm -f "$file.part"; die "backup failed"; }
+  tar -tzf "$file.part" >/dev/null || die "backup is unreadable: $file.part"
+  mv "$file.part" "$file"
+  # Only our own files, newest kept.
+  find "$BACKUP_DIR" -maxdepth 1 -name 'riff-*.tgz' | sort -r | tail -n +$((KEEP_BACKUPS + 1)) | xargs -r rm -f --
+  echo "Backed up to $file"
+}
+
+cmd_restore() {
+  need_setup
+  local file=${1:-} dir answer
+  [ -f "$file" ] || die "usage: riff restore FILE"
+  file=$(readlink -f "$file")
+  tar -tzf "$file" >/dev/null || die "$file is not a readable backup"
+  read -rp "This replaces all current Riff data. Type 'restore' to continue: " answer || true
+  [ "$answer" = restore ] || die "cancelled"
+  # Unpack first, so a bad archive or a full disk leaves current data alone.
+  dir=$(data_path)
+  rm -rf "$dir/../restore.new"; mkdir "$dir/../restore.new"
+  tar -xzf "$file" -C "$dir/../restore.new"
+  cmd_backup
+  compose stop riff >/dev/null 2>&1
+  find "$dir" -mindepth 1 -delete
+  cp -a "$dir/../restore.new/." "$dir/"
+  rm -rf "$dir/../restore.new"
+  compose up -d --wait
+  echo "Restored $file"
+}
+
+cmd_update() {
+  need_setup
+  local ref=${1:-origin/main} previous target
+  cd "$REPO"
+  [ -z "$(git status --porcelain)" ] || die "$REPO has local changes; not updating over them"
+  git fetch -q --tags origin
+  previous=$(git rev-parse HEAD)
+  target=$(git rev-parse --verify -q "$ref^{commit}") || die "unknown version: $ref"
+  [ "$previous" != "$target" ] || { echo "Already up to date."; return 0; }
+  git --no-pager log --oneline "$previous..$target"
+  cmd_backup
+  git checkout -q --detach "$target"
+  if compose up -d --build --wait; then
+    "$HERE/riff" doctor
+  else
+    echo "The new version did not start. Going back to $previous." >&2
+    git checkout -q --detach "$previous"
+    compose up -d --build --wait
+    die "update failed; the previous version is running again"
+  fi
+}
+
+FAILED=0
+pass() { echo "  ok    $*"; }
+fail() { echo "  FAIL  $*"; FAILED=1; }
+check() { local label=$1; shift; if "$@" >/dev/null 2>&1; then pass "$label"; else fail "$label"; fi; }
+
+google_client_works() {
+  # A made-up code: Google answers invalid_grant only if the client is genuine.
+  # Values go through stdin so they never appear in the process list.
+  local reply
+  reply=$(printf 'url = "https://oauth2.googleapis.com/token"\ndata-urlencode = "client_id=%s"\ndata-urlencode = "client_secret=%s"\ndata-urlencode = "redirect_uri=https://%s/oauth/google/callback"\ndata = "grant_type=authorization_code&code=riff-doctor"\n' \
+    "$(setting GOOGLE_CLIENT_ID)" "$(setting GOOGLE_CLIENT_SECRET)" "$(setting RIFF_DOMAIN)" | curl -s -m 15 -K -)
+  grep -q invalid_grant <<<"$reply"
+}
+contained() {
+  local id; id=$(compose ps -q "$1"); [ -n "$id" ] || return 1
+  [ "$(docker inspect "$id" --format '{{.HostConfig.ReadonlyRootfs}} {{.HostConfig.Privileged}} {{.HostConfig.CapDrop}} {{.HostConfig.SecurityOpt}}')" = "true false [ALL] [no-new-privileges:true]" ]
+}
+not_root() { [ "$(compose exec -T riff id -u)" != 0 ]; }
+recent_backup() { [ -n "$(find "$BACKUP_DIR" -name 'riff-*.tgz' -mtime -2 | head -1)" ]; }
+
+cmd_doctor() {
+  need_setup
+  local url domain exposed code
+  domain=$(setting RIFF_DOMAIN); url="https://$domain"
+  echo "Checking $url"
+
+  check "Settings file is readable only by root" test "$(stat -c '%a %u' "$ENV_FILE")" = "600 0"
+  check "Riff container is locked down" contained riff
+  check "Web proxy container is locked down" contained caddy
+  check "Riff does not run as root" not_root
+
+  # Caddy's certificate can take a minute on first start.
+  for _ in $(seq 1 12); do curl -sf -m 5 "$url/api/health" >/dev/null 2>&1 && break; sleep 5; done
+  check "HTTPS works with a trusted certificate (if not: check DNS and ports 80/443)" curl -sf -m 10 "$url/api/health"
+  code=$(curl -s -m 10 -o /dev/null -w '%{http_code} %{redirect_url}' "http://$domain/" || true)
+  check "Plain HTTP redirects to HTTPS" grep -qE "^30[18] https://" <<<"$code"
+  check "Sign-in metadata names this server" bash -c 'curl -sf -m 10 "$1/.well-known/oauth-authorization-server" | grep -qF "\"issuer\":\"$1\""' _ "$url"
+  code=$(curl -s -m 10 -o /dev/null -w '%{http_code}' "$url/api/dm/inbox" || true)
+  check "The API refuses requests without a login" test "$code" = 401
+  code=$(curl -s -m 10 -o /dev/null -w '%{http_code}' "$url/signup/start" || true)
+  check "Accounts are invite-only" test "$code" = 404
+  check "Google accepts the sign-in credentials" google_client_works
+
+  # `docker port` for Riff itself, then everything listening beyond this machine.
+  check "Riff is reachable only through the web proxy" test -z "$(docker port "$(compose ps -q riff)" 2>/dev/null)"
+  if command -v ss >/dev/null; then
+    exposed=$(ss -H -ltnp | awk '$4 !~ /^(127\.|\[::1\])/ && $4 !~ /:(22|80|443)$/ && $0 !~ /"sshd"/ {print $4}' | sort -u | tr '\n' ' ')
+    if [ -z "$exposed" ]; then pass "No other ports are open"; else fail "Other programs are listening: $exposed"; fi
+  else
+    fail "Cannot check open ports: 'ss' is missing"
+  fi
+  if command -v sshd >/dev/null; then
+    check "SSH accepts keys only, not passwords" bash -c 'mkdir -p /run/sshd; sshd -T 2>/dev/null | grep -qx "passwordauthentication no"'
+  fi
+  check "Automatic security updates are on" bash -c 'apt-config dump 2>/dev/null | grep -q "^APT::Periodic::Unattended-Upgrade \"1\""'
+  check "There is a backup from the last two days" recent_backup
+
+  echo "  note  Backups are on this server's disk only. Copy $BACKUP_DIR somewhere else regularly."
+  [ -n "$(setting RESEND_API_KEY)" ] || echo "  note  Email is off: no invite or security-alert emails will be sent."
+  if [ "$FAILED" = 1 ]; then echo; die "some checks failed. Fix them, then run: sudo riff doctor"; fi
+  echo "All checks passed."
+}
+
+main() {
+  local command=${1:-help}; shift || true
+  if [ "$command" = help ]; then sed -n '2,8p' "$HERE/riff" | sed 's/^# \{0,1\}//'; return; fi
+  [ "$(uname)" = Linux ] || die "this runs on Linux servers"
+  [ "$(id -u)" = 0 ] || die "run it with sudo"
+  case $command in
+    setup | doctor | backup | restore | update) "cmd_$command" "$@" ;;
+    logs) need_setup; compose logs --tail 200 "$@" ;;
+    status) need_setup; compose ps ;;
+    *) die "unknown command: $command (try: riff help)" ;;
+  esac
+}
+# One line, so bash has read the whole file before an update replaces it.
+main "$@"; exit

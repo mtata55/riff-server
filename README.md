@@ -11,31 +11,29 @@ There is also a web UI at the server's root URL for reading specs and messages.
 
 ## Run it
 
-You need Node 22+ (or Docker), a domain with HTTPS in front of the server, and at least one way for people to sign in:
+You need an Ubuntu 24.04 server, a domain pointed at it, and a Google OAuth client. On DigitalOcean, create the droplet with [`selfhost/digitalocean.yaml`](selfhost/digitalocean.yaml) as its initialization script, SSH in, and run:
 
-- Google and/or GitHub OAuth apps (`GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`, `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET`), or
-- email one-time codes, which need a [Resend](https://resend.com) key (`RESEND_API_KEY`) and `RIFF_SELF_SIGNUP=true`
+```bash
+sudo riff setup
+```
+
+It asks for your domain, email and Google credentials, starts Riff behind HTTPS, and finishes with a security check. See [`selfhost/README.md`](selfhost/README.md) for other servers, updates, backups and what the check covers.
+
+New accounts are invite-only. The admin email you give can always sign in; after that, messaging someone or adding them to a group or spec invites them.
+
+### Without the installer
+
+You need Node 22+, a TLS proxy in front of the server, and Google or GitHub OAuth credentials, or email one-time codes (`RESEND_API_KEY` and `RIFF_SELF_SIGNUP=true`).
 
 ```bash
 git clone https://github.com/mtata55/riff-server && cd riff-server
 npm ci && npm run build
+cp .env.example .env               # RIFF_BASE_URL and RIFF_JWT_ISSUER: your public URL; RIFF_ADMIN_EMAIL: your email
 node scripts/gen-jwt-keypair.mjs   # paste the two keys into .env
-cp .env.example .env               # then fill it in; RIFF_BASE_URL must be your public URL, RIFF_ADMIN_EMAIL your own email
-npm start                          # listens on RIFF_PORT, default 3100
+npm start                          # listens on 127.0.0.1:3100
 ```
-
-With Docker:
-
-```bash
-docker build -t riff-server .
-docker run -d -p 3100:3100 -v riff-data:/data --env-file .env riff-server
-```
-
-`setup/deploy-server.sh` sets up a systemd service with Caddy for HTTPS on a plain Linux VPS.
 
 All data is plain files under `RIFF_DATA_DIR` (default `~/.riff`, `/data` in Docker): specs with their full version and discussion history, messages, users. Back up that directory and you have backed up everything.
-
-New accounts are invite-only by default. `RIFF_ADMIN_EMAIL` can always sign in, so set it before the first start; after that, messaging someone or adding them to a group or spec invites them.
 
 Optional:
 
