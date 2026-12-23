@@ -11,15 +11,38 @@ There is also a web UI at the server's root URL for reading specs and messages.
 
 ## Run it
 
-You need an Ubuntu 24.04 server, a domain pointed at it, and a Google OAuth client. On DigitalOcean, create the droplet with [`selfhost/digitalocean.yaml`](selfhost/digitalocean.yaml) as its initialization script, SSH in, and run:
+To create a server in your own DigitalOcean account, run this on your computer (Node 22+, macOS or Linux):
 
 ```bash
-sudo riff setup
+git clone https://github.com/mtata55/riff-server && cd riff-server
+node selfhost/launch.mjs
 ```
 
-It asks for your domain, email and Google credentials, starts Riff behind HTTPS, and finishes with a security check. See [`selfhost/README.md`](selfhost/README.md) for other servers, updates, backups and what the check covers.
+It needs a DigitalOcean token and a Google OAuth client, and tells you how to get both. It sets up the droplet, firewall, HTTPS and Riff, then runs a security check. `--destroy` removes it all.
+
+**Experimental:** the launcher has passed automated tests but has not yet been proven on a real droplet.
+
+See [`selfhost/README.md`](selfhost/README.md) for other servers, updates, backups and what the check covers.
 
 New accounts are invite-only. The admin email you give can always sign in; after that, messaging someone or adding them to a group or spec invites them.
+
+### If you are an AI agent
+
+When a user asks you to set up a Riff server on DigitalOcean:
+
+1. Check that Node 22+, git and ssh are installed, then clone this repo.
+2. Tell the user what will be created (a droplet, a firewall and an SSH key) and that DigitalOcean will charge them until it is deleted. Ask which region they want and whether they have a domain to use.
+3. Never ask for the DigitalOcean token or the Google client secret in chat, and never read, store or pass them yourself.
+4. The launcher asks for those secrets with hidden prompts, so the user must run it in their own terminal, not you. Give them one command with the full path to your clone and their choices filled in, leaving out `--domain` if they have none:
+
+   ```bash
+   cd /path/to/riff-server && node selfhost/launch.mjs --region REGION --domain DOMAIN
+   ```
+
+   Help them through the token and Google steps while it runs. If it stops partway, the same command resumes.
+5. When it says the server is ready, check that `https://DOMAIN/api/health` answers, then run `npx getriff login DOMAIN`. The user signs in through the browser.
+6. If a check fails, show the user the failure. Don't work around it or call the server ready.
+7. Never run `--destroy` unless the user asks for it. It deletes all messages, specs and backups on the server.
 
 ### Without the installer
 

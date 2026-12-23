@@ -2,7 +2,24 @@
 
 One Linux server, two containers: Riff, and Caddy for HTTPS. Only Caddy is reachable from outside.
 
-## DigitalOcean
+## DigitalOcean, from your own computer
+
+**Experimental:** not yet proven on a real droplet. You need Node 22+ on macOS or Linux, a DigitalOcean account and a Google account.
+
+```bash
+git clone https://github.com/mtata55/riff-server && cd riff-server
+node selfhost/launch.mjs
+```
+
+It creates the droplet, firewall and SSH key, installs Riff, and checks it from the server and from your computer. You do two things: paste a DigitalOcean token, and create a Google OAuth client with the redirect URI it shows you. Without `--domain` you get a free `sslip.io` address, which is fine for trying Riff; use your own domain for real work, because everyone's sign-in depends on that name.
+
+- If it stops partway, run it again to resume.
+- `node selfhost/launch.mjs --destroy` deletes the server, **including its messages and backups**, and everything else the launcher created. It touches nothing else in your account.
+- The token is never saved. The Google secret goes straight to your server over SSH.
+- `~/.riff-selfhost/riff/` holds the only SSH key to the server. Keep it, and keep it private.
+- The first SSH connection trusts the server's key on sight, as `ssh` normally does.
+
+## DigitalOcean, by hand
 
 1. Create an Ubuntu 24.04 droplet, 2 GB memory, with your SSH key. Under **Add initialization scripts**, paste [`digitalocean.yaml`](digitalocean.yaml).
 2. Point your domain's DNS A record at the droplet.
