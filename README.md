@@ -30,7 +30,7 @@ New accounts are invite-only. The admin email you give can always sign in; after
 
 When a user asks you to set up a Riff server on DigitalOcean:
 
-1. Check that Node 22+, git and ssh are installed, then clone this repo.
+1. Check that Node 22+, git and ssh are installed, then clone this repo somewhere permanent: the user needs it later to resume or delete the server.
 2. Tell the user what will be created (a droplet, a firewall and an SSH key) and that DigitalOcean will charge them until it is deleted. Ask which region they want and whether they have a domain to use.
 3. Never ask for the DigitalOcean token or the Google client secret in chat, and never read, store or pass them yourself.
 4. The launcher asks for those secrets with hidden prompts, so the user must run it in their own terminal, not you. Give them one command with the full path to your clone and their choices filled in, leaving out `--domain` if they have none:

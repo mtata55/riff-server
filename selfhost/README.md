@@ -13,6 +13,7 @@ node selfhost/launch.mjs
 
 It creates the droplet, firewall and SSH key, installs Riff, and checks it from the server and from your computer. You do two things: paste a DigitalOcean token, and create a Google OAuth client with the redirect URI it shows you. Without `--domain` you get a free `sslip.io` address, which is fine for trying Riff; use your own domain for real work, because everyone's sign-in depends on that name.
 
+- In a new Google project, fill in the consent screen first. While the app is in "Testing", only people you add as test users can sign in, including you.
 - If it stops partway, run it again to resume.
 - `node selfhost/launch.mjs --destroy` deletes the server, **including its messages and backups**, and everything else the launcher created. It touches nothing else in your account.
 - The token is never saved. The Google secret goes straight to your server over SSH.

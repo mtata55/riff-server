@@ -1,6 +1,6 @@
 {
   "name": "riff-server",
-  "version": "1.1.8",
+  "version": "1.1.9",
   "description": "Riff server: REST, MCP (/mcp) and web UI for DMs, groups and collaborative specs. The client is the separate getriff package.",
   "type": "module",
   "scripts": {

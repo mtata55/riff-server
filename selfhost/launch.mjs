@@ -287,7 +287,10 @@ export async function main(argv, deps = {}) {
 
     log(`\nCreate a Google OAuth client: https://console.cloud.google.com/apis/credentials
   Application type:         Web application
-  Authorized redirect URI:  https://${domain}/oauth/google/callback\n`);
+  Authorized redirect URI:  https://${domain}/oauth/google/callback
+
+In a new Google project, fill in the consent screen first. While the app is in
+"Testing", only people you add as test users can sign in, including you.\n`);
     for (;;) {
       const email = await required('Your Google account email (the first user)', {}, v => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v));
       const clientId = await required('Google client ID', {}, v => /^\S+\.apps\.googleusercontent\.com$/.test(v));
