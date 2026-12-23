@@ -8,9 +8,9 @@
  * issuance and then discarded.
  *
  * Rotation policy (RFC 6749 §10.4): every successful refresh produces a NEW
- * refresh token, the old hash is overwritten. If a refresh request arrives
- * with a stale hash, that's a replay attempt — we revoke the entire device
- * record and the user has to re-auth. The token-store is also where audit
+ * refresh token; the old hash moves to a bounded history. If a refresh
+ * request presents a hash from that history (outside a short retry grace),
+ * that's a replay — we revoke the device and the user has to re-auth. The token-store is also where audit
  * entries get the deviceId/userId binding from.
  *
  * Concurrency: the file is locked via withSpecLock for every mutation. The
@@ -35,6 +35,23 @@ import type { Scope } from '../auth/scopes.js';
  */
 const REFRESH_TOKEN_TTL_DAYS = 90;
 
+/**
+ * Replay detection (gap G1). Each rotation keeps the replaced hash, so a token
+ * presented after it was rotated out is recognised as a replay on BOTH paths:
+ * with device_id (CLI proxy) and hash-only (claude.ai / ChatGPT, which follow
+ * RFC 6749 §6 and send no device_id). 50 rotations ≈ 12 hours of 15-minute
+ * refreshes; older stolen tokens are simply unknown.
+ */
+const MAX_PREVIOUS_HASHES = 50;
+/**
+ * Hash-only path only (claude.ai / ChatGPT): a vendor backend that lost the
+ * response to a successful refresh may retry with the same token. Within this
+ * window that is a benign retry: rejected, device not revoked. Cost: a thief
+ * who refreshes first and is followed by the real client within this window
+ * goes undetected that once.
+ */
+export const REPLAY_GRACE_MS = 30_000;
+
 export interface DeviceRecord {
   deviceId: string;
   userId: string;
@@ -47,6 +64,8 @@ export interface DeviceRecord {
   revokedAt: string | null;
   /** Free-form: machine name, user agent, etc. — set at issuance. */
   label?: string;
+  /** Hashes this device's refresh token had before, newest last. */
+  previousRefreshTokenHashes?: Array<{ hash: string; rotatedAt: string }>;
 }
 
 interface TokenStoreFile {
@@ -125,7 +144,16 @@ export async function issueDevice(input: {
 
 export type RotateOutcome =
   | { ok: true; device: DeviceRecord; refreshToken: string }
-  | { ok: false; reason: 'unknown_device' | 'revoked' | 'expired' | 'replay' };
+  | { ok: false; reason: 'unknown_device' | 'revoked' | 'expired' | 'stale_retry'; device?: DeviceRecord }
+  | { ok: false; reason: 'replay'; device: DeviceRecord };
+
+function findByPreviousHash(devices: DeviceRecord[], hash: string): { device: DeviceRecord; rotatedAt: string } | null {
+  for (const d of devices) {
+    const prev = d.previousRefreshTokenHashes?.find(p => p.hash === hash);
+    if (prev) return { device: d, rotatedAt: prev.rotatedAt };
+  }
+  return null;
+}
 
 /**
  * Atomically validate the presented refresh token, mint a new one, and
@@ -147,26 +175,54 @@ export async function rotateRefreshToken(deviceIdOrNull: string | null, presente
     // each refresh-token rotation produces a new hash — finding a device
     // whose current hash matches the presented token is itself the proof
     // that the caller holds the correct refresh token.
-    const device = deviceIdOrNull
+    let device = deviceIdOrNull
       ? file.devices.find(d => d.deviceId === deviceIdOrNull)
       : file.devices.find(d => d.refreshTokenHash === presentedHash);
 
-    if (!device) return { ok: false, reason: 'unknown_device' as const };
-    if (device.revokedAt) return { ok: false, reason: 'revoked' as const };
+    if (deviceIdOrNull && device && device.refreshTokenHash !== presentedHash) {
+      // device_id given but the token isn't its current one. Only a token this
+      // device actually had before counts as replay; anything else is just an
+      // invalid token. (Revoking on any mismatch let anyone who knew a
+      // deviceId, which access tokens carry, sign that device out.)
+      const prev = device.previousRefreshTokenHashes?.find(p => p.hash === presentedHash);
+      if (!prev) return { ok: false, reason: 'unknown_device' as const };
+      // No grace here: the CLI holds a keychain lock across a refresh and
+      // never retries with a spent token.
+      return handleReplay(device, prev.rotatedAt, false);
+    }
+
+    if (!device) {
+      // Hash-only path: not a current token. Was it one of a device's
+      // earlier tokens? Then someone is replaying it (gap G1).
+      const match = findByPreviousHash(file.devices, presentedHash);
+      if (!match) return { ok: false, reason: 'unknown_device' as const };
+      if (deviceIdOrNull && match.device.deviceId !== deviceIdOrNull) {
+        return { ok: false, reason: 'unknown_device' as const };
+      }
+      device = match.device;
+      return handleReplay(device, match.rotatedAt, true);
+    }
+
+    if (device.revokedAt) return { ok: false, reason: 'revoked' as const, device };
     if (new Date(device.expiresAt).getTime() < Date.now()) {
-      return { ok: false, reason: 'expired' as const };
+      return { ok: false, reason: 'expired' as const, device };
     }
-    if (presentedHash !== device.refreshTokenHash) {
-      // Replay — the caller supplied a deviceId but the token doesn't match
-      // the current hash. Revoke the device. Replay detection only fires on
-      // the deviceId-supplied path because the hash-only lookup above
-      // already guarantees match by construction.
-      device.revokedAt = new Date().toISOString();
+
+    async function handleReplay(d: DeviceRecord, rotatedAt: string, allowGrace: boolean): Promise<RotateOutcome> {
+      if (d.revokedAt) return { ok: false, reason: 'revoked', device: d };
+      if (allowGrace && Date.now() - new Date(rotatedAt).getTime() < REPLAY_GRACE_MS) {
+        return { ok: false, reason: 'stale_retry', device: d };
+      }
+      d.revokedAt = new Date().toISOString();
       await writeFile(file);
-      return { ok: false, reason: 'replay' as const };
+      return { ok: false, reason: 'replay', device: d };
     }
+
     const newToken = generateRefreshToken();
     const now = new Date();
+    const previous = device.previousRefreshTokenHashes ?? [];
+    previous.push({ hash: device.refreshTokenHash, rotatedAt: now.toISOString() });
+    device.previousRefreshTokenHashes = previous.slice(-MAX_PREVIOUS_HASHES);
     device.refreshTokenHash = hashRefreshToken(newToken);
     device.lastUsedAt = now.toISOString();
     device.expiresAt = new Date(now.getTime() + REFRESH_TOKEN_TTL_DAYS * 24 * 60 * 60 * 1000).toISOString();

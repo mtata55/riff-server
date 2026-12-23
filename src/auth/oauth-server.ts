@@ -36,6 +36,7 @@ import {
 } from '../store/token-store.js';
 import { findUserById } from '../store/user-store.js';
 import { logAudit } from './audit-log.js';
+import { sendSecurityAlert } from '../notifications/security.js';
 import { DEFAULT_CLI_SCOPES, parseScopes, type Scope } from './scopes.js';
 
 const DEVICE_CODE_TTL_SECONDS = 10 * 60; // 10 min
@@ -257,6 +258,7 @@ export async function tokenForDeviceCode(input: {
     ip: input.ip,
     meta: { grant: 'device_code' },
   });
+  void sendSecurityAlert(user.email, { kind: 'new_device', label: input.label, ip: input.ip, via: 'cli' });
 
   return {
     ok: true,
@@ -286,13 +288,19 @@ export async function tokenForRefreshToken(input: {
   if (!outcome.ok) {
     await logAudit({
       event: 'token_rejected',
-      deviceId: input.deviceId,
+      deviceId: input.deviceId ?? outcome.device?.deviceId,
+      userId: outcome.device?.userId,
       ip: input.ip,
       reason: outcome.reason,
-      meta: { grant: 'refresh_token' },
+      meta: { grant: 'refresh_token', path: input.deviceId ? 'device_id' : 'hash_only' },
     });
     if (outcome.reason === 'replay') {
+      const owner = await findUserById(outcome.device.userId);
+      void sendSecurityAlert(owner?.email, { kind: 'token_replay', label: outcome.device.label, ip: input.ip });
       return { ok: false, status: 400, body: { error: 'invalid_grant', error_description: 'Refresh token replay detected; device revoked.' } };
+    }
+    if (outcome.reason === 'stale_retry') {
+      return { ok: false, status: 400, body: { error: 'invalid_grant', error_description: 'Refresh token already used; retry with the newest one.' } };
     }
     return { ok: false, status: 400, body: { error: 'invalid_grant', error_description: outcome.reason } };
   }
@@ -338,6 +346,8 @@ export async function issueDeviceForBrowserSession(input: {
   scopes?: Scope[];
   ip?: string;
   label?: string;
+  /** For the security alert wording: CLI loopback login vs web sign-in. */
+  via?: 'cli' | 'browser';
 }): Promise<TokenSuccess> {
   const user = await findUserById(input.userId);
   if (!user) throw new Error(`User not found: ${input.userId}`);
@@ -357,6 +367,7 @@ export async function issueDeviceForBrowserSession(input: {
     ip: input.ip,
     meta: { grant: 'loopback' },
   });
+  void sendSecurityAlert(user.email, { kind: 'new_device', label: input.label, ip: input.ip, via: input.via ?? 'cli' });
   return {
     access_token: accessToken,
     refresh_token: issued.refreshToken,
@@ -552,6 +563,7 @@ export async function exchangeAuthCode(input: {
       ...(entry.clientName ? { client_name: entry.clientName } : {}),
     },
   });
+  void sendSecurityAlert(user.email, { kind: 'new_device', label: entry.deviceLabel, ip: input.ip, via: 'connector' });
 
   return {
     ok: true,

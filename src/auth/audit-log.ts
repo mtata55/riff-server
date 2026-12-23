@@ -27,7 +27,8 @@ export type AuditEvent =
   | 'federation_success'
   | 'federation_mismatch'
   | 'bootstrap_used'
-  | 'dcr_register';
+  | 'dcr_register'
+  | 'security_alert';
 
 export interface AuditEntry {
   event: AuditEvent;

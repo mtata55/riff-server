@@ -30,6 +30,7 @@ import * as r2 from '../utils/r2.js';
 import * as preferencesStore from '../store/preferences-store.js';
 import { nanoid } from 'nanoid';
 import { requireSpecAccess, requireSpecCreator } from '../middleware/spec-access.js';
+import { alertSpecAction } from '../notifications/security.js';
 import { requireScope, SCOPES } from '../auth/scopes.js';
 import { listUserDevices, findDevice, revokeDevice } from '../store/token-store.js';
 
@@ -532,6 +533,7 @@ router.post('/specs/:specId/rollback', requireScope(SCOPES.SPECS_WRITE), async (
       return;
     }
 
+    void alertSpecAction(req.user?.email, p(req, 'specId'), 'spec_rolled_back');
     res.json(result);
   } catch (err: unknown) {
     res.status(400).json({ error: safeError(err) });
@@ -562,6 +564,7 @@ router.post('/specs/:specId/finalize', requireScope(SCOPES.SPECS_WRITE), async (
       participantName: getParticipantName(req),
     });
     const result = await finalization.finalize(params);
+    void alertSpecAction(req.user?.email, p(req, 'specId'), 'spec_finalized');
     res.json(result);
   } catch (err: unknown) {
     res.status(400).json({ error: safeError(err) });
@@ -612,7 +615,7 @@ router.put('/preferences', async (req: Request, res: Response) => {
     }
     const body = req.body as Record<string, unknown>;
     const update: Record<string, boolean> = {};
-    for (const key of ['dm', 'group', 'group_mention', 'discussion']) {
+    for (const key of ['dm', 'group', 'group_mention', 'discussion', 'security']) {
       if (typeof body[key] === 'boolean') {
         update[key] = body[key] as boolean;
       }

@@ -108,8 +108,10 @@ function escapeAttr(s: string): string {
     .replace(/'/g, '&#x27;');
 }
 
+// req.ip honours X-Forwarded-For only from trusted proxies ('trust proxy' in
+// index.ts); the raw header is caller-controlled and must not be read here.
 function getClientIp(req: Request): string {
-  return (req.headers['x-forwarded-for'] as string)?.split(',')[0]?.trim() || req.ip || req.socket.remoteAddress || 'unknown';
+  return req.ip || req.socket.remoteAddress || 'unknown';
 }
 
 /**

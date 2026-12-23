@@ -19,9 +19,11 @@
 import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 import type { Request } from 'express';
 
+// req.ip honours X-Forwarded-For only from proxies trusted via the app's
+// 'trust proxy' setting (see index.ts). Reading the header directly let any
+// caller pick their own IP and so their own rate-limit bucket.
 function clientIp(req: Request): string {
-  const fwd = (req.headers['x-forwarded-for'] as string)?.split(',')[0]?.trim();
-  return fwd || req.ip || req.socket.remoteAddress || 'unknown';
+  return req.ip || req.socket.remoteAddress || 'unknown';
 }
 
 /**

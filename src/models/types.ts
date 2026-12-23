@@ -248,6 +248,8 @@ export interface NotificationPreferences {
   group: boolean;
   group_mention: boolean;
   discussion: boolean;
+  /** Security alerts: new sign-ins, token theft, bulk reads, finalize/rollback. */
+  security: boolean;
 }
 
 export const DEFAULT_NOTIFICATION_PREFERENCES: NotificationPreferences = {
@@ -255,6 +257,7 @@ export const DEFAULT_NOTIFICATION_PREFERENCES: NotificationPreferences = {
   group: false,
   group_mention: true,
   discussion: true,
+  security: true,
 };
 
 export interface FinalizedOutput {

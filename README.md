@@ -40,6 +40,7 @@ Optional:
 - `RIFF_ALLOWED_DOMAIN`: only allow sign-ins from one email domain
 - `RIFF_SELF_SIGNUP=false`: invite-only
 - Cloudflare R2 credentials (`R2_*`) for file attachments; without them, attachments are off
+- `RIFF_HOST` (default `127.0.0.1`) and `RIFF_TRUST_PROXY` (default `loopback`): the server speaks plain HTTP and expects a TLS proxy on the same host. The Docker image listens on all interfaces and trusts private-network proxies.
 
 ## Develop
 

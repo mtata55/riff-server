@@ -53,5 +53,8 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  // Fire-and-forget security alerts may still be appending to the audit log.
+  const { flushSecurityAlerts } = await import('../src/notifications/security.js');
+  await flushSecurityAlerts();
   await fs.rm(tmpDir, { recursive: true, force: true });
 });

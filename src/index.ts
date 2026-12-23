@@ -32,6 +32,12 @@ const port = portArgIndex !== -1 ? parseInt(args[portArgIndex + 1]) : PORT;
 export function createApp() {
 
 const app = express();
+// Client IP (gap G2). Only a trusted reverse proxy may set X-Forwarded-For;
+// from anyone else it is ignored and req.ip is the socket address. Default:
+// trust loopback, which covers Caddy/nginx on the same host. In Docker or
+// behind a load balancer set RIFF_TRUST_PROXY (Express 'trust proxy' syntax,
+// e.g. "uniquelocal" or a CIDR).
+app.set('trust proxy', process.env.RIFF_TRUST_PROXY || 'loopback');
 app.use(express.json({ limit: '5mb' }));
 app.use(express.urlencoded({ extended: false }));
 
@@ -75,6 +81,11 @@ app.use((req, res, next) => {
   res.on('finish', () => {
     const ms = Date.now() - start;
     const parts: string[] = [`${req.method} ${p} → ${res.statusCode} ${ms}ms`];
+    // G2: where the request came from. User-Agent is truncated and stripped
+    // of anything but printable ASCII so it can't forge log lines.
+    parts.push(`ip=${req.ip ?? 'unknown'}`);
+    const ua = String(req.headers['user-agent'] ?? '').replace(/[^\x20-\x7e]/g, '').slice(0, 60);
+    if (ua) parts.push(`ua="${ua.replace(/"/g, "'")}"`);
     const grant = (req.body as { grant_type?: string } | undefined)?.grant_type;
     if (grant) parts.push(`grant=${grant}`);
     if ((req.body as { device_id?: unknown } | undefined)?.device_id) parts.push('+device_id');
@@ -426,8 +437,13 @@ async function start() {
     })
     .catch(err => console.warn('  user-registry reconcile failed:', err));
   const app = createApp();
-  app.listen(port, () => {
-    console.log(`riff server running on http://localhost:${port}`);
+  // Listen on loopback by default: the server speaks plain HTTP and belongs
+  // behind a TLS proxy. Binding every interface exposed it directly on the
+  // public IP, bypassing TLS. Docker sets RIFF_HOST=0.0.0.0 (the container
+  // boundary does the isolating).
+  const host = process.env.RIFF_HOST || '127.0.0.1';
+  app.listen(port, host, () => {
+    console.log(`riff server running on http://${host}:${port}`);
     console.log(`  MCP endpoint: http://localhost:${port}/mcp`);
     console.log(`  REST API:     http://localhost:${port}/api/`);
     console.log(`  Web UI:       http://localhost:${port}/`);

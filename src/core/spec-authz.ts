@@ -21,6 +21,7 @@
 
 import type { SpecMeta, Participant } from '../models/types.js';
 import * as specStore from '../store/spec-store.js';
+import { recordSpecRead } from '../notifications/security.js';
 
 export const DEMO_WRITE_CAP = 5;
 
@@ -108,5 +109,7 @@ export async function checkSpecAccess(
     throw new SpecAccessError('Spec not found', 404);
   }
   const participant = assertSpecAccess(meta, email, mode);
+  // Security alert G3: many distinct specs read in a short window.
+  if (mode === 'read') void recordSpecRead(email, specId);
   return { meta, participant };
 }

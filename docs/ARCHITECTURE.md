@@ -38,7 +38,8 @@ One process, one backend, four ways in:
 ## Identity and access
 
 - **Sign-in:** Google or GitHub OAuth, or emailed one-time codes. The server is its own OAuth 2.1 authorization server: loopback flow for desktop CLIs, device flow for headless machines, authorization code + PKCE (S256) with dynamic client registration for claude.ai and ChatGPT. Discovery via RFC 8414 / RFC 9728 metadata under `/.well-known/`.
-- **Tokens:** ES256 JWT access tokens (15 minutes) and refresh tokens that rotate on every use. Refresh tokens are stored hashed; devices can be listed and revoked.
+- **Tokens:** ES256 JWT access tokens (15 minutes) and refresh tokens that rotate on every use. Refresh tokens are stored hashed, with a short history of each device's previous hashes: an old token presented again is a replay, and that device is signed out. Devices can be listed and revoked.
+- **Client IP:** taken from `X-Forwarded-For` only when the request comes from a trusted proxy (`RIFF_TRUST_PROXY`, default loopback). The server listens on `127.0.0.1` by default and expects a TLS proxy in front.
 - **Identity is the token's email, never a tool or request argument.** No input schema accepts a sender or participant email.
 - **Spec access** (`src/core/spec-authz.ts`), one rule for REST and MCP, checked on every call:
   - non-demo specs: participants only, for reads and writes
@@ -75,6 +76,8 @@ Agents act on what they read, so content written by other people is untrusted in
 ## Notifications
 
 `notifications/email.ts` listens on the event bus and emails people (via Resend) when a discussion is opened, replied to or resolved, when they get a DM, and on group messages. Per-user preferences and server-wide allow/deny lists apply. Without a Resend key, email is off.
+
+`notifications/security.ts` emails the account owner when something happens that they'd want to know about if it wasn't them: a new sign-in or connected app, a replayed refresh token (that login is signed out), many different specs read within a minute, or a spec finalized or rolled back. These are on by default (`security` preference), deduplicated, and always recorded in the audit log (`tokens/audit.log`) whether or not email is configured.
 
 ## Keeping fixes fixed
 

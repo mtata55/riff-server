@@ -15,6 +15,7 @@ import * as preferencesStore from '../store/preferences-store.js';
 import * as inviteStore from '../store/invite-store.js';
 import * as r2 from '../utils/r2.js';
 import { checkSpecAccess, type SpecAccessMode } from '../core/spec-authz.js';
+import { alertSpecAction } from '../notifications/security.js';
 
 function jsonResponse(data: unknown) {
   // PST-2026-016 / CHAIN-13-A: never inject ambient triage into tool responses.
@@ -632,6 +633,7 @@ export function registerTools(server: McpServer): void {
           });
         }
 
+        void alertSpecAction(authEmailOf(extra), session.specId, 'spec_rolled_back');
         return await withRecentActivity(sessionId, result);
       } catch (err: unknown) {
         return errorResponse((err as Error).message);
@@ -713,6 +715,7 @@ export function registerTools(server: McpServer): void {
           participantName: session.participantName,
           message: args.message,
         });
+        void alertSpecAction(authEmailOf(extra), session.specId, 'spec_finalized');
         return await withRecentActivity(sessionId, result);
       } catch (err: unknown) {
         return errorResponse((err as Error).message);
@@ -1339,12 +1342,13 @@ The goal: create a second thread in a different context within 7 days. One threa
     'notification_preferences',
     {
       annotations: { destructiveHint: true },
-      description: 'Read or update your email notification preferences. Call with no boolean args to read current prefs. Pass any combination of dm, group, group_mention, discussion as booleans to update. Does NOT require spec mode.',
+      description: 'Read or update your email notification preferences. Call with no boolean args to read current prefs. Pass any combination of dm, group, group_mention, discussion, security as booleans to update. Does NOT require spec mode.',
       inputSchema: {
         dm: z.boolean().optional().describe('Email on DM received'),
         group: z.boolean().optional().describe('Email on any group message'),
         group_mention: z.boolean().optional().describe('Email on group @mention'),
         discussion: z.boolean().optional().describe('Email on spec discussion activity'),
+        security: z.boolean().optional().describe('Security alerts: new sign-ins, token theft, bulk reads, finalize/rollback (default on)'),
       },
     },
     async (args, extra) => {
@@ -1353,7 +1357,7 @@ The goal: create a second thread in a different context within 7 days. One threa
         const email = resolveCallerEmail(extra, sessionId);
 
         const update: Record<string, boolean> = {};
-        for (const key of ['dm', 'group', 'group_mention', 'discussion'] as const) {
+        for (const key of ['dm', 'group', 'group_mention', 'discussion', 'security'] as const) {
           if (typeof args[key] === 'boolean') {
             update[key] = args[key] as boolean;
           }

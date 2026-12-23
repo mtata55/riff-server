@@ -1678,6 +1678,7 @@ function NotificationPreferences({ open, onClose }) {
     { key: 'group', label: 'All group messages' },
     { key: 'group_mention', label: 'Group @mentions' },
     { key: 'discussion', label: 'Spec discussions' },
+    { key: 'security', label: 'Security alerts (new sign-ins, suspicious activity)' },
   ];
 
   return html`

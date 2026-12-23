@@ -206,4 +206,27 @@ if grep -q 'participantName: args\.participantName' "$TOOLS"; then
 fi
 test -f test/security/mcp-spec-authz.test.ts || fail "MCP spec authz regression tests deleted"
 
+# Session-hijack gaps (2026-12-23).
+# G1: refresh-token replay detection must keep old hashes and check them on
+# the hash-only path (claude.ai / ChatGPT send no device_id).
+grep -q "previousRefreshTokenHashes" dist/store/token-store.js ||
+  fail "token-store lost refresh-token history (G1 replay detection)"
+grep -q "findByPreviousHash" dist/store/token-store.js ||
+  fail "token-store no longer checks old hashes on the hash-only path (G1)"
+# G2: client IP comes from req.ip behind 'trust proxy', never the raw header;
+# the server binds to loopback by default.
+grep -q "trust proxy" dist/index.js || fail "index.js lost 'trust proxy' (G2 client IP)"
+if grep -q "headers\['x-forwarded-for'\]" dist/auth/rate-limit.js dist/auth/oauth-routes.js; then
+  fail "auth code reads X-Forwarded-For directly (caller-controlled IP, G2)"
+fi
+grep -q "RIFF_HOST || '127.0.0.1'" dist/index.js || fail "server no longer binds to loopback by default"
+# G3: security alerts on new device (3 issuance paths) + replay, bulk reads
+# via spec-authz, finalize/rollback on both REST and MCP.
+n=$(grep -o "sendSecurityAlert(" dist/auth/oauth-server.js | wc -l | tr -d ' ')
+[ "$n" -ge 4 ] || fail "oauth-server.js: sendSecurityAlert called $n times, expected >= 4 (G3)"
+grep -q "recordSpecRead" dist/core/spec-authz.js || fail "spec-authz no longer feeds bulk-read detection (G3)"
+n=$(cat dist/rest/routes.js dist/mcp/tools.js | grep -o "alertSpecAction(" | wc -l | tr -d ' ')
+[ "$n" -ge 4 ] || fail "finalize/rollback alerts missing on REST or MCP ($n, expected >= 4) (G3)"
+test -f test/security/security-alerts.test.ts || fail "G1-G3 regression tests deleted"
+
 echo "verify-fix-claims: OK"
