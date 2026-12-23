@@ -1,0 +1,47 @@
+{
+  "name": "riff-server",
+  "version": "1.1.8",
+  "description": "Riff server: REST, MCP (/mcp) and web UI for DMs, groups and collaborative specs. The client is the separate getriff package.",
+  "type": "module",
+  "scripts": {
+    "build": "tsc",
+    "verify": "bash scripts/verify-fix-claims.sh",
+    "dev": "tsx src/index.ts",
+    "start": "node dist/index.js",
+    "test": "vitest",
+    "seed": "tsx setup/seed.ts"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/mtata55/riff-server.git"
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "^3.1023.0",
+    "@aws-sdk/s3-request-presigner": "^3.1023.0",
+    "@modelcontextprotocol/sdk": "^1.26.0",
+    "diff": "^8.0.3",
+    "dotenv": "^17.3.1",
+    "express": "^5.2.1",
+    "express-rate-limit": "^8.3.2",
+    "google-auth-library": "^10.5.0",
+    "jose": "^6.2.2",
+    "nanoid": "^5.1.6",
+    "proper-lockfile": "^4.1.2",
+    "resend": "^6.9.4",
+    "zod": "^4.3.6"
+  },
+  "devDependencies": {
+    "@types/diff": "^7.0.2",
+    "@types/express": "^5.0.6",
+    "@types/node": "^25.2.3",
+    "@types/proper-lockfile": "^4.1.4",
+    "@types/supertest": "^7.2.0",
+    "getriff": "1.1.8",
+    "supertest": "^7.2.2",
+    "tsx": "^4.21.0",
+    "typescript": "^5.9.3",
+    "vitest": "^4.0.18"
+  },
+  "private": true
+}

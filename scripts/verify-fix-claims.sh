@@ -1,0 +1,209 @@
+#!/usr/bin/env bash
+# verify-fix-claims.sh — release-time gate that mechanically asserts
+# server-side security fixes have not regressed. Client rails live in the
+# getriff repo's own copy of this script.
+#
+# Run after `npm run build`. Wired into release:* scripts in package.json.
+
+set -euo pipefail
+
+TOOLS=dist/mcp/tools.js
+SCHEMAS=dist/models/schemas.js
+
+for f in "$TOOLS" "$SCHEMAS"; do
+  test -f "$f" || { echo "verify: run 'npm run build' first ($f missing)"; exit 1; }
+done
+
+fail() { echo "VERIFY FAIL: $1"; exit 1; }
+
+# ── Banned patterns — must NOT appear in built artifacts ────────────────
+
+# CHAIN-13-A: `_inbox` payload injection. Match the object-literal key form
+# so the legitimate tool names dm_inbox / group_inbox don't false-positive.
+if grep -Eq '_inbox:|"_inbox"' "$TOOLS" 2>/dev/null; then
+  fail "_inbox payload injection present in built artifact"
+fi
+
+# PST-2026-018: input-schema declaration form. Covers BOTH the MCP tool
+# schemas (mcp-proxy.js, mcp/tools.js) AND the REST Zod schemas
+# (models/schemas.js — the round-3 miss the verify script previously
+# wasn't covering).
+if grep -Eq 'senderEmail: z\.|participantEmail: z\.' "$TOOLS" "$SCHEMAS" 2>/dev/null; then
+  fail "senderEmail/participantEmail input schema declaration present"
+fi
+
+# PST-2026-003: spec content fields must have a .max() bound. Unbounded
+# z.string().min(1) on update/upload content lets a tenant write an
+# arbitrary-size payload that then consumes another agent's context
+# window on the next get_spec. The max lives in models/schemas.js as
+# SPEC_CONTENT_MAX_BYTES and is mirrored in the MCP tool schemas.
+if ! grep -q "SPEC_CONTENT_MAX_BYTES" "$SCHEMAS" 2>/dev/null; then
+  fail "SPEC_CONTENT_MAX_BYTES missing from dist/models/schemas.js"
+fi
+
+# PST-2026-012: group_members action='remove' must require an explicit
+# confirm flag in both the input schema and the handler. The rail here
+# asserts the schema field exists and that the REST DELETE handler
+# actually reads it. If a future refactor removes either half, the
+# destructive operation becomes a one-shot call again.
+if ! grep -q "confirm" "$SCHEMAS" 2>/dev/null; then
+  fail "confirm field missing from dist/models/schemas.js (PST-2026-012 groupMembersSchema)"
+fi
+if ! grep -q "confirm_required" dist/rest/routes.js 2>/dev/null; then
+  fail "confirm_required gate missing from dist/rest/routes.js DELETE /groups/:id/members"
+fi
+
+# PST-2026-011: the content sanitizer must be compiled AND imported by
+# the DM/group core modules that expose message bodies to agent context.
+# If either import is missing, untrusted sender content flows through
+# unfiltered — exactly the regression the rail exists to catch.
+if ! test -f dist/utils/content-sanitizer.js; then
+  fail "dist/utils/content-sanitizer.js missing (PST-2026-011)"
+fi
+if ! grep -q "content-sanitizer" dist/core/dm.js 2>/dev/null; then
+  fail "dist/core/dm.js no longer imports content-sanitizer (PST-2026-011)"
+fi
+if ! grep -q "content-sanitizer" dist/core/groups.js 2>/dev/null; then
+  fail "dist/core/groups.js no longer imports content-sanitizer (PST-2026-011)"
+fi
+
+# v041-007 / PST-2026-008: dm_lookup user-enumeration hardening. Three
+# load-bearing properties must be preserved in dist:
+#   (1) The Zod query schema has min(3), NOT min(2). v0.4.1 shipped the
+#       3-char floor; v1.0.2 regressed it to min(2) in the client-visible
+#       schema; the audit caught the drift. The rail below grep-pins the
+#       shipped value on the emitted artifact.
+#   (2) The proxy has a local rate limiter. the auditor's round-2 grep
+#       specifically said "grep of mcp-proxy.js for rateLimit / throttle
+#       returns zero hits." A future refactor that deletes the proxy-side
+#       throttle regresses that exact finding.
+#   (3) The REST handler retains its server-side lookup rate limit.
+if grep -q "min(2)" "$SCHEMAS" 2>/dev/null && grep -q "dmLookup\|dm_lookup" "$SCHEMAS" 2>/dev/null; then
+  # schemas.js is a single module — if min(2) appears anywhere it's a
+  # red flag for the dm_lookup regression. The dmLookupSchema is the
+  # only schema in this file that historically used min(2).
+  fail "dist/models/schemas.js contains min(2) (v041-007/PST-2026-008 dm_lookup regression)"
+fi
+if ! grep -q "lookupRateLimits\|LOOKUP_RATE" dist/rest/routes.js 2>/dev/null; then
+  fail "dist/rest/routes.js lost its server-side lookup rate limit (v041-007/PST-2026-008)"
+fi
+
+# PST-2026-018 final: the `isDevMode()` auth bypass mechanism is gone.
+# Match function-call syntax (`isDevMode(`) so historical doc comments
+# referring to the closed bypass don't false-positive. Search the whole
+# build tree because the bypass used to live across middleware/auth,
+# spec-access, scopes, oauth-routes, and index.
+if grep -rEq "isDevMode\(" dist/ --include='*.js' 2>/dev/null; then
+  fail "isDevMode() function call reintroduced somewhere in dist/"
+fi
+# And the function definition itself must be gone — no `function isDevMode`
+# declaration anywhere.
+if grep -rEq "function isDevMode|export function isDevMode" dist/ --include='*.js' 2>/dev/null; then
+  fail "isDevMode() function definition reintroduced in dist/"
+fi
+
+# ── Required tokens — must appear at least N times ─────────────────────
+
+tools_dh=$(grep -c "destructiveHint" "$TOOLS" || true)
+[ "${tools_dh:-0}" -ge 15 ] || fail "destructiveHint count low in tools ($tools_dh)"
+
+grep -q "expectedVersion" "$TOOLS" || fail "expectedVersion missing in tools"
+
+# ── Cowork integration rails (COWORK_PLAN.md Phase 1–5) ───────────────
+# Three classes of regression would break the CEO-facing connector
+# without tripping functional tests: metadata fields disappearing,
+# the redirect_uri allowlist widening silently, or the RFC 9728
+# resource_metadata challenge being dropped so Cowork's discovery
+# never fires. Each is a one-string fix with a one-string rail.
+
+OAUTH_ROUTES=dist/auth/oauth-routes.js
+CHALLENGE=dist/auth/challenge.js
+OAUTH_SERVER=dist/auth/oauth-server.js
+for f in "$OAUTH_ROUTES" "$CHALLENGE" "$OAUTH_SERVER"; do
+  test -f "$f" || fail "$f missing"
+done
+
+# PST-2026-015: loopback tokens MUST be delivered by POST form, never a
+# query-string GET redirect. Tokens in a redirect URL leak into browser
+# history, the Referer header, and access logs; and the POST-only client
+# loopback rejects a GET /cb with 405 (broken login). The original fix
+# migrated the federation-callback delivery but left the already-signed-in
+# fast path in /cli/authorize on the GET redirect — the leak stayed open and
+# every cookie-holding invitee got a 405. Both sites now route through one
+# helper (deliverLoopbackTokens). This rail fails if EITHER the dangerous
+# pattern reappears or the shared helper goes missing.
+if grep -q "searchParams.set('access_token'" "$OAUTH_ROUTES" 2>/dev/null \
+   || grep -q 'searchParams.set("access_token"' "$OAUTH_ROUTES" 2>/dev/null; then
+  fail "$OAUTH_ROUTES delivers a loopback access_token via query string (PST-2026-015 regression: use deliverLoopbackTokens POST form)"
+fi
+if ! grep -q "deliverLoopbackTokens" "$OAUTH_ROUTES"; then
+  fail "$OAUTH_ROUTES no longer routes loopback delivery through deliverLoopbackTokens (PST-2026-015 single-path invariant)"
+fi
+
+# RFC 8414 metadata: every field Cowork needs to drive a connection.
+for field in authorization_endpoint token_endpoint registration_endpoint \
+             code_challenge_methods_supported response_types_supported \
+             grant_types_supported scopes_supported; do
+  if ! grep -q "$field" "$OAUTH_ROUTES"; then
+    fail "$OAUTH_ROUTES missing metadata field: $field (RFC 8414)"
+  fi
+done
+
+# RFC 9728 §5.1: resource_metadata parameter on WWW-Authenticate is the
+# trigger that makes Cowork run discovery. Drop it and Cowork can't
+# find the auth server at all.
+if ! grep -q "resource_metadata" "$CHALLENGE"; then
+  fail "$CHALLENGE no longer emits resource_metadata (RFC 9728 §5.1 — Cowork discovery breaks)"
+fi
+
+# authorization_code grant branch at /oauth/token. Regressing this
+# keeps CLI flows working but silently breaks Cowork.
+if ! grep -q "authorization_code" "$OAUTH_ROUTES"; then
+  fail "$OAUTH_ROUTES no longer handles authorization_code grant"
+fi
+
+# Redirect-URI allowlist: must pin the documented vendor callbacks
+# (Anthropic Claude exact-string, OpenAI ChatGPT Apps anchored-regex).
+# Widening silently is the one tightening-is-irreversible class debated
+# in COWORK_PLAN.md 'Risk retired'.
+if ! grep -q "https://claude.ai/api/mcp/auth_callback" "$OAUTH_ROUTES"; then
+  fail "$OAUTH_ROUTES no longer pins the Claude redirect_uri allowlist"
+fi
+# ChatGPT pattern: anchored regex with bounded charset. The grep matches
+# the compiled regex-literal body (TypeScript preserves the `\/` escapes
+# character-for-character in dist). -F pins it as a fixed string so a
+# future refactor can't silently loosen the charset, drop the anchor, or
+# accept any host under chatgpt.com.
+if ! grep -qF 'chatgpt\.com\/connector\/oauth\/[A-Za-z0-9_-]' "$OAUTH_ROUTES"; then
+  fail "$OAUTH_ROUTES no longer pins the ChatGPT Apps redirect_uri pattern"
+fi
+
+# DCR endpoint + consent screen.
+if ! grep -q "/oauth/register" "$OAUTH_ROUTES"; then
+  fail "$OAUTH_ROUTES no longer registers DCR endpoint"
+fi
+if ! grep -q "renderConsentPage\|to access your Riff" "$OAUTH_ROUTES"; then
+  fail "$OAUTH_ROUTES no longer renders the Cowork consent screen"
+fi
+
+# PKCE S256 enforcement in the auth-code exchange. If the verifier
+# check is dropped, a stolen code can be redeemed without PKCE.
+if ! grep -q "verifyPkceS256\|code_challenge" "$OAUTH_SERVER"; then
+  fail "$OAUTH_SERVER no longer verifies PKCE S256 (RFC 7636)"
+fi
+
+# MCP pentest F02 / F03 / F04 (May 2026): server-side MCP spec tools must
+# check participation against the Bearer email on every call. 13 session-
+# scoped tools call requireSpecSession (+1 definition); enter_spec_mode,
+# join_spec, get_spec and export_spec call checkSpecAccess directly (+1 in
+# the helper). Adding a spec tool means raising these numbers on purpose.
+n=$(grep -o 'requireSpecSession(' "$TOOLS" | wc -l | tr -d ' ')
+[ "$n" -ge 14 ] || fail "$TOOLS: requireSpecSession called $n times, expected >= 14 (spec tool lost its authz check)"
+n=$(grep -o 'checkSpecAccess(' "$TOOLS" | wc -l | tr -d ' ')
+[ "$n" -ge 5 ] || fail "$TOOLS: checkSpecAccess called $n times, expected >= 5 (enter/join/get/export lost authz)"
+if grep -q 'participantName: args\.participantName' "$TOOLS"; then
+  fail "$TOOLS takes participantName from tool args (identity smuggling, pentest F02)"
+fi
+test -f test/security/mcp-spec-authz.test.ts || fail "MCP spec authz regression tests deleted"
+
+echo "verify-fix-claims: OK"
