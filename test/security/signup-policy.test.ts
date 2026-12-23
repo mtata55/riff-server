@@ -11,6 +11,8 @@ import { createSpec, inviteParticipant } from '../../src/core/spec-lifecycle.js'
 import { createInvite } from '../../src/store/invite-store.js';
 import { ensureDataDir } from '../../src/store/spec-store.js';
 import { createUser, findUserByEmail } from '../../src/store/user-store.js';
+import { hasUser, upsertUser } from '../../src/store/user-registry.js';
+import { sendDm } from '../../src/core/dm.js';
 
 const CONTEXTS: OAuthFlowContext[] = [
   { kind: 'plain' },
@@ -97,6 +99,18 @@ describe('signup policy', () => {
     const email = newEmail();
     await createUser({ email, displayName: 'Existing' });
     await expectAdmitted(email);
+  });
+
+  it('admits someone who used the server before accounts existed', async () => {
+    const email = newEmail();
+    await upsertUser(email, 'Legacy');
+    await expectAdmitted(email);
+  });
+
+  it('messaging a stranger does not put them in the registry', async () => {
+    const email = newEmail();
+    await sendDm({ senderEmail: newEmail(), to: email, body: 'hi', intent: 'fyi' });
+    expect(await hasUser(email)).toBe(false);
   });
 
   it('admits the operator, so a new server can get its first user', async () => {
