@@ -247,4 +247,12 @@ fi
 n=$(find public/vendor -type f ! -name SHA256SUMS | wc -l | tr -d ' ')
 [ "$n" -eq "$(wc -l < public/vendor/SHA256SUMS | tr -d ' ')" ] || fail "public/vendor has files missing from SHA256SUMS"
 
+grep -Fq 'user.userId !== id' src/auth/owner-setup.ts || fail "owner re-login lost account binding"
+grep -Fq 'fs.rename(approval, claimed)' src/auth/owner-setup.ts || fail "owner link must be claimed atomically"
+grep -Fq 'await reserveEmptyInstallation(getDataDir())' src/auth/owner-setup.ts || fail "owner setup lost empty-volume check"
+grep -Fq "req.get('Origin') !== process.env.RIFF_BASE_URL" src/auth/owner-setup.ts || fail "owner origin check missing"
+grep -Fq 'process.env.RIFF_OWNER_LINK !==' "$OAUTH_ROUTES" || fail "owner linking requires SSH approval"
+grep -Fq 'markInviteClaimed(context.inviteToken, true)' "$OAUTH_ROUTES" || fail "invite must be consumed once"
+grep -Fq "requireSpecCreator" src/rest/routes.ts || fail "spec invites require creator"
+test -f test/selfhost/flow.test.ts || fail "self-host sign-in regression coverage missing"
 echo "verify-fix-claims: OK"

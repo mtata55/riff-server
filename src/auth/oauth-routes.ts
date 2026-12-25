@@ -1085,7 +1085,8 @@ export function registerOAuthRoutes(app: Express): void {
       return;
     }
     res.setHeader('Content-Type', 'text/html');
-    res.send(renderPostAuthPage(session.email, new URL(getBaseUrl(req)).host));
+    const spec = typeof req.query.spec === 'string' && /^[a-zA-Z0-9_-]+$/.test(req.query.spec) ? req.query.spec : undefined;
+    res.send(renderPostAuthPage(session.email, new URL(getBaseUrl(req)).host, spec));
   });
 
   // ---------- /invite/:token (new IdP-button landing page) ----------
@@ -1175,6 +1176,9 @@ export function registerOAuthRoutes(app: Express): void {
       }
       // Create or fetch user, set session cookie.
       let user = await findUserByEmail(out.email);
+      if (user?.providers.some(p => p.type === 'bootstrap' && p.sub === 'owner')) {
+        res.sendStatus(403); return;
+      }
       if (!user) {
         user = await createUser({
           email: out.email,
@@ -1247,6 +1251,14 @@ export function registerOAuthRoutes(app: Express): void {
   }): Promise<void> {
     const { context, provider, identity, req, res, ip } = args;
 
+    const account = await findUserByEmail(identity.primaryEmail);
+    if (account?.providers.some(p => p.type === 'bootstrap' && p.sub === 'owner')
+      && !account.providers.some(p => p.type === provider)
+      && process.env.RIFF_OWNER_LINK !== provider + ':' + account.email) {
+      res.status(403).send('The operator must approve linking this sign-in method over SSH.');
+      return;
+    }
+
     if (context.kind === 'invite') {
       // STRICT primary-email match. This is the karpathy fix.
       const invite = await inviteStore.getInviteByToken(context.inviteToken);
@@ -1270,15 +1282,15 @@ export function registerOAuthRoutes(app: Express): void {
         res.status(403).setHeader('Content-Type', 'text/html').send(renderMismatchPage(invite.email, identity.primaryEmail, provider));
         return;
       }
-      // Match — create user, mark invite claimed, set session, redirect to post-auth.
+      // Serialize with revocation after the provider has verified the invited address.
+      if (!await inviteStore.markInviteClaimed(context.inviteToken, true).catch(() => null)) {
+        res.status(410).send('Invite expired, revoked or already used'); return;
+      }
       const user = await findOrCreateUserFromFederation({
         email: identity.primaryEmail,
         displayName: identity.name,
         provider: { type: provider, sub: identity.sub },
       });
-      // Mark invite claimed inline (not via legacy claimInvite which mints sck_).
-      // Phase 2 deletes the legacy claimInvite and replaces with a clean version.
-      await inviteStore.markInviteClaimed(context.inviteToken);
       const sessionToken = await signSession({ userId: user.userId, email: user.email });
       setSessionCookie(res, sessionToken, getBaseUrl(req).startsWith('https://'));
       await logAudit({
@@ -1289,7 +1301,7 @@ export function registerOAuthRoutes(app: Express): void {
         ip,
         meta: { context: 'invite' },
       });
-      res.redirect('/post-auth');
+      res.redirect(invite.specId ? '/post-auth?spec=' + encodeURIComponent(invite.specId) : '/post-auth');
       return;
     }
 
@@ -1493,8 +1505,8 @@ function renderDevicePage(baseUrl: string, prefilled: string, csrfToken: string)
        <input type="hidden" name="csrf_token" value="${safeCsrf}">
        <input type="text" name="user_code" value="${safe}" placeholder="ABCD-1234" autofocus required>
        <p class="muted" style="margin-top:16px">Sign in to authorize:</p>
-       <button class="btn" type="submit" name="provider" value="google">Sign in with Google</button>
-       <button class="btn gh" type="submit" name="provider" value="github">Sign in with GitHub</button>
+       ${listAvailableProviders().includes('google') ? `<button class="btn" type="submit" name="provider" value="google">Sign in with Google</button>` : ''}
+       ${listAvailableProviders().includes('github') ? `<button class="btn gh" type="submit" name="provider" value="github">Sign in with GitHub</button>` : (listAvailableProviders().length ? '' : '<p>Sign-in is not configured. Contact the server operator.</p>')}
      </form>`,
   );
 }
@@ -1512,8 +1524,8 @@ function renderCoworkAuthorizePage(clientId: string, clientName: string, redirec
     'Sign in to connect Cowork',
     `<h2>Sign in to Riff</h2>
      <p class="muted"><strong>${safeClientName}</strong> is requesting access to your Riff account. Sign in to review what it will be able to do.</p>
-     <a class="btn" href="/oauth/authorize/start?provider=google&${qs.toString()}">Sign in with Google</a>
-     <a class="btn gh" href="/oauth/authorize/start?provider=github&${qs.toString()}">Sign in with GitHub</a>`,
+     ${listAvailableProviders().includes('google') ? `<a class="btn" href="/oauth/authorize/start?provider=google&${qs.toString()}">Sign in with Google</a>` : ''}
+     ${listAvailableProviders().includes('github') ? `<a class="btn gh" href="/oauth/authorize/start?provider=github&${qs.toString()}">Sign in with GitHub</a>` : (listAvailableProviders().length ? '' : '<p>Sign-in is not configured. Contact the server operator.</p>')}`,
   );
 }
 
@@ -1546,8 +1558,8 @@ function renderCliAuthorizePage(baseUrl: string, redirectUri: string, clientStat
     'Sign in to Riff',
     `<h2>Sign in to Riff</h2>
      <p class="muted">Choose how to sign in. We'll send you back to your terminal.</p>
-     <a class="btn" href="/cli/authorize/start?provider=google&redirect_uri=${ru}&client_state=${cs}">Sign in with Google</a>
-     <a class="btn gh" href="/cli/authorize/start?provider=github&redirect_uri=${ru}&client_state=${cs}">Sign in with GitHub</a>`,
+     ${listAvailableProviders().includes('google') ? `<a class="btn" href="/cli/authorize/start?provider=google&redirect_uri=${ru}&client_state=${cs}">Sign in with Google</a>` : ''}
+     ${listAvailableProviders().includes('github') ? `<a class="btn gh" href="/cli/authorize/start?provider=github&redirect_uri=${ru}&client_state=${cs}">Sign in with GitHub</a>` : (listAvailableProviders().length ? '' : '<p>Sign-in is not configured. Contact the server operator.</p>')}`,
   );
 }
 
@@ -1558,18 +1570,19 @@ function renderInviteV2Page(baseUrl: string, invitedEmail: string, inviterName: 
     `Riff invite from ${inviterName}`,
     `<h2>${safeName} invited you to Riff.</h2>
      <p class="muted">We invited <strong>${safeEmail}</strong>. To finish setup, sign in with the matching account:</p>
-     <a class="btn" href="/invite/${encodeURIComponent(token)}/start?provider=google">Sign in with Google</a>
-     <a class="btn gh" href="/invite/${encodeURIComponent(token)}/start?provider=github">Sign in with GitHub</a>
+     ${listAvailableProviders().includes('google') ? `<a class="btn" href="/invite/${encodeURIComponent(token)}/start?provider=google">Sign in with Google</a>` : ''}
+     ${listAvailableProviders().includes('github') ? `<a class="btn gh" href="/invite/${encodeURIComponent(token)}/start?provider=github">Sign in with GitHub</a>` : (listAvailableProviders().length ? '' : '<p>Sign-in is not configured. Contact the server operator.</p>')}
      <p class="muted">If your Google or GitHub primary email isn't <strong>${safeEmail}</strong>, ask ${safeName} to re-send to the right address.</p>`,
   );
 }
 
-function renderPostAuthPage(email: string, server: string): string {
+function renderPostAuthPage(email: string, server: string, spec?: string): string {
   const safe = escapeHtml(email);
   const safeServer = escapeHtml(server);
   return pageShell(
     'Signed in',
     `<h2>Signed in as ${safe}.</h2>
+     ${spec ? `<p><a href="/#/spec/${encodeURIComponent(spec)}">Open the shared spec</a></p>` : ''}
      <p>To finish setup, run this in your terminal:</p>
      <p style="font-family:monospace;background:#f4f4f4;padding:12px 16px;border-radius:6px;">npm i -g getriff@latest &amp;&amp; getriff login ${safeServer}</p>
      <p class="muted">Already logged in on this machine? You can close this tab.</p>`,
@@ -1579,13 +1592,12 @@ function renderPostAuthPage(email: string, server: string): string {
 function renderMismatchPage(invitedEmail: string, presentedEmail: string, provider: string): string {
   const inv = escapeHtml(invitedEmail);
   const pres = escapeHtml(presentedEmail);
-  const otherProvider = provider === 'google' ? 'GitHub' : 'Google';
   return pageShell(
     'Email mismatch',
     `<h2>That account doesn't match the invite.</h2>
      <p>We invited <strong>${inv}</strong>.</p>
      <p>Your ${escapeHtml(provider)} primary email is <strong>${pres}</strong>.</p>
-     <p>Sign in with ${otherProvider} instead, or ask the inviter to re-send to <strong>${pres}</strong>.</p>`,
+     <p>Use the invited account, or ask the inviter to re-send to <strong>${pres}</strong>.</p>`,
   );
 }
 

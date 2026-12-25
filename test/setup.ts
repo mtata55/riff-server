@@ -22,6 +22,9 @@ process.env.HOME = tmpHome;
 // existing env vars, so this overrides .env. The auth middleware checks
 // !!GOOGLE_CLIENT_ID for dev-mode detection — value just needs to be truthy.
 process.env.GOOGLE_CLIENT_ID = 'test-client-id';
+process.env.GOOGLE_CLIENT_SECRET = 'test-client-secret';
+process.env.GITHUB_CLIENT_ID = '';
+process.env.GITHUB_CLIENT_SECRET = '';
 
 // Disable rate limiting globally for tests. Limiter state is module-level
 // and keyed by IP (127.0.0.1 in supertest), so it bleeds across files and

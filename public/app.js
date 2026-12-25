@@ -198,18 +198,7 @@ function participantColor(name, participants) {
   return PARTICIPANT_COLORS[(idx === -1 ? participants.length : idx) % PARTICIPANT_COLORS.length];
 }
 
-// Helper: build DM API path with email for dev mode
-function dmApi(method, path, body) {
-  // For GET requests in dev mode, append email as query param
-  if (method === 'GET' && !_authConfig?.googleClientId) {
-    const email = localStorage.getItem('spec-collab-email') || null;
-    if (email) {
-      const sep = path.includes('?') ? '&' : '?';
-      path = `${path}${sep}email=${encodeURIComponent(email)}`;
-    }
-  }
-  return api(method, path, body);
-}
+const dmApi = api;
 
 // Toast system
 function Toasts({ toasts }) {
@@ -223,72 +212,21 @@ function Toasts({ toasts }) {
 // Sign-In Screen
 function SignInScreen({ onSignIn }) {
   const [loading, setLoading] = useState(true);
-  const [devName, setDevName] = useState(localStorage.getItem('spec-collab-name') || '');
-
   useEffect(() => {
-    // Check if already signed in via session cookie
-    fetch(`${API}/auth/me`, { credentials: 'same-origin' })
-      .then(r => r.json())
-      .then(data => {
-        if (data.user) {
-          onSignIn(data.user);
-          return;
-        }
-        fetchAuthConfig().then(config => {
-          setLoading(false);
-          if (!config.googleClientId) {
-            const savedName = localStorage.getItem('spec-collab-name');
-            if (savedName) {
-              const savedEmail = localStorage.getItem('spec-collab-email') || null;
-              onSignIn({ name: savedName, email: savedEmail, picture: null });
-            }
-          }
-        });
-      })
-      .catch(() => {
-        fetchAuthConfig().then(() => setLoading(false));
-      });
+    Promise.all([fetchAuthConfig(), fetch(API + '/auth/me').then(r => r.json())])
+      .then(([, data]) => { if (data.user) onSignIn(data.user); })
+      .catch(() => {})
+      .finally(() => setLoading(false));
   }, []);
-
-  // Dev mode fallback (no GOOGLE_CLIENT_ID configured)
-  const [devEmail, setDevEmail] = useState('');
-  const handleDevJoin = () => {
-    if (!devName.trim()) return;
-    localStorage.setItem('spec-collab-name', devName.trim());
-    const email = devEmail.trim() && devEmail.includes('@') ? devEmail.trim() : null;
-    if (email) localStorage.setItem('spec-collab-email', email);
-    onSignIn({ name: devName.trim(), email, picture: null });
-  };
-
   if (loading) return html`<div class="loading">Loading...</div>`;
-
-  return html`
-    <div class="join-screen">
-      <h2>Riff</h2>
-      <p style="margin-bottom: 20px; color: #666;">Multiplayer Claude Code</p>
-      ${_authConfig?.googleClientId ? html`
-        <a href="/oauth/google/start" style="display: inline-block; background: #333; color: white; padding: 10px 24px; border-radius: 4px; text-decoration: none; font-size: 14px;">Sign in with Google</a>
-        ${_authConfig.allowedDomain && html`
-          <p style="margin-top: 12px; color: #999; font-size: 0.85rem;">Sign in with your @${_authConfig.allowedDomain} account</p>
-        `}
-      ` : html`
-        <div class="form-group">
-          <label>Your name</label>
-          <input value=${devName} onInput=${e => setDevName(e.target.value)}
-            onKeyDown=${e => e.key === 'Enter' && handleDevJoin()}
-            placeholder="e.g., alice" autofocus />
-        </div>
-        <div class="form-group">
-          <label>Email <span style="color: #999; font-weight: normal;">(for discussion notifications)</span></label>
-          <input value=${devEmail} onInput=${e => setDevEmail(e.target.value)}
-            onKeyDown=${e => e.key === 'Enter' && handleDevJoin()}
-            placeholder="you@example.com" type="email" />
-        </div>
-        <button class="btn-primary" onClick=${handleDevJoin}>Enter</button>
-        <p style="margin-top: 8px; color: #999; font-size: 0.8rem;">Dev mode — no Google auth configured</p>
-      `}
-    </div>
-  `;
+  const providers = _authConfig?.providers || [];
+  return html`<div class="join-screen">
+    <h2>Riff</h2>
+    ${providers.includes('google') && html`<a class="btn-primary" href="/oauth/google/start">Sign in with Google</a>`}
+    ${providers.includes('github') && html`<a class="btn-primary" href="/oauth/github/start">Sign in with GitHub</a>`}
+    ${!providers.length && html`<p>Sign-in is not configured. Ask the server owner for access. Owners can reopen a session with the launcher’s --login option or run sudo riff owner-login over SSH.</p>`}
+    ${_authConfig?.allowedDomain && html`<p>Use your @${_authConfig.allowedDomain} account.</p>`}
+  </div>`;
 }
 
 // DM Badge — unread count in header
@@ -507,9 +445,6 @@ function DmThread({ messageId, user, onBack }) {
       const replyTargetId = replyingTo ? replyingTo.id : messageId;
       const body = { messageId: replyTargetId, body: replyText };
       if (attachments?.length) body.attachments = attachments;
-      if (!_authConfig?.googleClientId && user.email) {
-        body.senderEmail = user.email;
-      }
       await api('POST', '/dm/reply', body);
       setReplyText('');
       setAttachFiles([]);
@@ -713,9 +648,6 @@ function GroupThread({ groupId, user, onBack }) {
       const body = { body: replyText, intent: 'fyi' };
       if (replyingTo) body.replyTo = replyingTo.id;
       if (attachments?.length) body.attachments = attachments;
-      if (!_authConfig?.googleClientId && user.email) {
-        body.senderEmail = user.email;
-      }
       await api('POST', `/groups/${groupId}/messages`, body);
       setReplyText('');
       setAttachFiles([]);
@@ -900,7 +832,34 @@ function SpecList({ participantName, user, onSelect, onSignOut, embedded }) {
 }
 
 // Spec View
-function SpecView({ specId, participantName, onBack, initialDiscussion }) {
+function SpecInvites({ specId, participants }) {
+  const [notice, setNotice] = useState('');
+  const [link, setLink] = useState('');
+  async function manage(email, revoke) {
+    setLink('');
+    try {
+      const data = await api('POST', `/specs/${specId}/invite-link`, {email, revoke});
+      if (revoke) { setNotice('Link revoked. Spec membership is unchanged.'); return; }
+      const url = new URL(data.path, location.origin).href;
+      setLink(url);
+      setNotice('Select the link to copy it. No email sent.');
+      await navigator.clipboard?.writeText(url).then(() => setNotice('Link copied. No email sent.')).catch(() => {});
+    } catch (err) { setNotice(err.message); }
+  }
+  return html`<details>
+    <summary>Share a sign-in link</summary>
+    <p>Links expire after 48 hours. Share privately. Only the matching verified account can sign in. Revoking a link keeps spec access.</p>
+    ${!_authConfig?.providers?.length && html`<p>Configure Google or GitHub before inviting teammates.</p>`}
+    ${participants.filter(p => p.email).map(p => html`<div>
+      ${p.name} <button disabled=${!_authConfig?.providers?.length} onClick=${() => manage(p.email,false)}>Copy link</button>
+      <button onClick=${() => manage(p.email,true)}>Revoke link</button>
+    </div>`)}
+    <p role="status">${notice}</p>
+    ${link && html`<input readonly value=${link} onFocus=${e => e.target.select()} />`}
+  </details>`;
+}
+
+function SpecView({ specId, ownerEmail, participantName, onBack, initialDiscussion }) {
   const [spec, setSpec] = useState(null);
   const [tab, setTab] = useState(initialDiscussion ? 'discussions' : 'content');
   const [loading, setLoading] = useState(true);
@@ -1011,6 +970,8 @@ function SpecView({ specId, participantName, onBack, initialDiscussion }) {
           <div class="participants">
             Participants: ${spec.meta.participants.map(p => p.name).join(', ')}
           </div>
+          ${ownerEmail && spec.meta.createdByEmail === ownerEmail && html`<${SpecInvites} key=${specId}
+            specId=${specId} participants=${spec.meta.participants.filter(p => p.email !== ownerEmail)} />`}
           <div class="version-info">
             Version: v${spec.meta.currentVersion} · Status: ${spec.meta.status}
           </div>
@@ -1460,7 +1421,7 @@ function DecisionsFeed({ user, onSelectSpec }) {
 
   const loadFeed = useCallback(async () => {
     try {
-      const params = _authConfig?.googleClientId ? '' : `?participantName=${encodeURIComponent(user.name)}`;
+      const params = '';
       const data = await api('GET', `/feed/decisions${params}`);
       setItems(data.items || []);
     } catch (e) { console.error(e); }
@@ -1981,7 +1942,7 @@ function App() {
   }
 
   if (view === 'spec' && selectedSpec) {
-    return html`<${SpecView} specId=${selectedSpec} participantName=${user.name} onBack=${navigateToList} initialDiscussion=${deepLinkDiscussion} />`;
+    return html`<${SpecView} ownerEmail=${user.email} specId=${selectedSpec} participantName=${user.name} onBack=${navigateToList} initialDiscussion=${deepLinkDiscussion} />`;
   }
 
   return html`<${DecisionFeed} user=${user} onSelectSpec=${navigateToSpec} onSignOut=${handleSignOut} />`;

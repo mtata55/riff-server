@@ -117,3 +117,16 @@ describe('email notifications', () => {
     delete process.env.RESEND_API_KEY;
   });
 });
+
+it('distinguishes a rejected email from a provider accepting a spec invitation', async () => {
+  const {sendInviteEmail} = await import('../../src/notifications/email.js');
+  vi.stubEnv('RESEND_API_KEY','test');
+  const args = {specId:'demo',specTitle:'Plan',invitedBy:'Owner',baseUrl:'https://riff.example.com',
+    recipients:[{name:'Guest',email:'guest@riff.dev'}]};
+  try {
+    getMockSend().mockResolvedValueOnce({data:null,error:{name:'validation_error'}});
+    expect(await sendInviteEmail(args)).toBe(false);
+    getMockSend().mockResolvedValueOnce({data:{id:'accepted'},error:null});
+    expect(await sendInviteEmail(args)).toBe(true);
+  } finally { vi.unstubAllEnvs(); }
+});

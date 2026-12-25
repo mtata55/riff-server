@@ -15,7 +15,7 @@ services:
   riff:
     <<: *hardening
     build: { context: .. }
-    image: riff-server:local
+    image: ${RIFF_IMAGE:-riff-server:local}
     env_file: [/etc/riff/riff.env]
     environment:
       RIFF_DATA_DIR: /data

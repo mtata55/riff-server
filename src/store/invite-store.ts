@@ -40,6 +40,7 @@ export async function createInvite(
   invitedBy: string,
   inviterName: string,
   onboardingContext?: OnboardingContext | null,
+  specId?: string,
 ): Promise<MagicInvite> {
   const canonical = email.toLowerCase().trim();
   return withSpecLock(getInvitesDir(), async () => {
@@ -47,12 +48,13 @@ export async function createInvite(
 
     // Return existing non-expired unclaimed invite (idempotent)
     const existing = invites.find(
-      i => i.email === canonical && !i.claimedAt && !isExpired(i),
+      i => i.specId === specId && i.email === canonical && !i.claimedAt && !isExpired(i),
     );
     if (existing) return existing;
 
     const now = new Date();
     const invite: MagicInvite = {
+      ...(specId && { specId }),
       token: `mtk_${randomBytes(32).toString('base64url')}`,
       email: canonical,
       invitedBy: invitedBy.toLowerCase().trim(),
@@ -77,7 +79,7 @@ export async function updateNudgeState(
   const canonical = email.toLowerCase().trim();
   await withSpecLock(getInvitesDir(), async () => {
     const invites = await readInvites();
-    const invite = invites.find(i => i.email === canonical && !i.claimedAt && !isExpired(i));
+    const invite = invites.find(i => !i.specId && i.email === canonical && !i.claimedAt && !isExpired(i));
     if (!invite) return;
     invite.nudgeState = { ...invite.nudgeState, ...update };
     await writeInvites(invites);
@@ -87,7 +89,7 @@ export async function updateNudgeState(
 export async function getPendingInvitesForSender(senderEmail: string): Promise<MagicInvite[]> {
   const canonical = senderEmail.toLowerCase().trim();
   const invites = await readInvites();
-  return invites.filter(i => i.invitedBy === canonical && !i.claimedAt && !isExpired(i));
+  return invites.filter(i => !i.specId && i.invitedBy === canonical && !i.claimedAt && !isExpired(i));
 }
 
 export async function getInvitesNeedingNudge(senderEmail: string): Promise<MagicInvite[]> {
@@ -131,13 +133,13 @@ export async function verifyInvite(token: string): Promise<MagicInvite | null> {
  * address (the karpathy fix). Does NOT mint any credentials — that's the
  * device-flow's job.
  */
-export async function markInviteClaimed(token: string): Promise<MagicInvite | null> {
+export async function markInviteClaimed(token: string, once = false): Promise<MagicInvite | null> {
   return withSpecLock(getInvitesDir(), async () => {
     const invites = await readInvites();
     const invite = invites.find(i => i.token === token);
     if (!invite) return null;
     if (isExpired(invite)) throw new Error('Invite expired');
-    if (invite.claimedAt) return invite;
+    if (invite.claimedAt) return once ? null : invite;
     invite.claimedAt = new Date().toISOString();
     await writeInvites(invites);
     return invite;
@@ -147,7 +149,7 @@ export async function markInviteClaimed(token: string): Promise<MagicInvite | nu
 export async function findPendingInvite(email: string): Promise<MagicInvite | null> {
   const canonical = email.toLowerCase().trim();
   const invites = await readInvites();
-  return invites.find(i => i.email === canonical && !i.claimedAt && !isExpired(i)) || null;
+  return invites.find(i => !i.specId && i.email === canonical && !i.claimedAt && !isExpired(i)) || null;
 }
 
 export async function getInviteByToken(token: string): Promise<MagicInvite | null> {
@@ -165,5 +167,12 @@ export async function cleanExpiredInvites(): Promise<number> {
       await writeInvites(kept);
     }
     return removed;
+  });
+}
+
+export async function revokeSpecInvite(specId: string, email: string): Promise<void> {
+  await withSpecLock(getInvitesDir(), async () => {
+    const invites = await readInvites();
+    await writeInvites(invites.filter(i => i.specId !== specId || i.email !== email || i.claimedAt));
   });
 }

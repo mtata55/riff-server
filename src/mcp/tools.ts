@@ -647,7 +647,7 @@ export function registerTools(server: McpServer): void {
     'invite_participant',
     {
       annotations: { destructiveHint: true },
-      description: 'Creator only. Add one or more participants to the current spec and send them a single email notification. They\'ll start receiving discussion notifications immediately. They can enter spec mode with `/spec {specId}` to participate.',
+      description: 'Creator only. Add one or more participants to the current spec. Return each private inviteUrl and expiresAt to the creator. If signInConfigured is false, explain that Google or GitHub must be configured first. Check emailSent and never claim delivery. Share links only with permission.',
       inputSchema: {
         participants: z.array(z.object({
           name: z.string().min(1).max(50).describe('Participant name'),

@@ -65,7 +65,7 @@ describe('e2e: invite flow', () => {
     const res = await request(app).get(`/invite/${invite.token}`);
     expect(res.status).toBe(200);
     expect(res.text).toContain('Sign in with Google');
-    expect(res.text).toContain('Sign in with GitHub');
+    expect(res.text).not.toContain('Sign in with GitHub');
     // The new flow does NOT show the legacy npx command
     expect(res.text).not.toContain('npx getriff setup');
   });

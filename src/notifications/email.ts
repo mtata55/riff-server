@@ -91,7 +91,7 @@ export async function sendInviteEmail(params: {
   const emails = filterDummyRecipients(params.recipients.map(r => r.email));
   if (emails.length === 0) return false;
   try {
-    await resend.emails.send({
+    const result = await resend.emails.send({
       from: fromEmail,
       to: emails[0],
       ...(emails.length > 1 ? { cc: emails.slice(1) } : {}),
@@ -99,7 +99,7 @@ export async function sendInviteEmail(params: {
       text,
       html,
     });
-    return true;
+    return !!result.data?.id && !result.error;
   } catch (err) {
     console.error('Invite email failed:', (err as Error).message);
     return false;
@@ -148,8 +148,8 @@ export async function sendRiffInviteEmail(params: {
   const to = filterDummyRecipients([params.recipientEmail]);
   if (to.length === 0) return false;
   try {
-    await resend.emails.send({ from: fromEmail, to, subject, text, html });
-    return true;
+    const result = await resend.emails.send({ from: fromEmail, to, subject, text, html });
+    return !!result.data?.id && !result.error;
   } catch (err) {
     console.error('Riff invite email failed:', (err as Error).message);
     return false;

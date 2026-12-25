@@ -1,10 +1,12 @@
+import { execFileSync } from 'node:child_process';
+import {createHash} from 'node:crypto';
 /** The launcher against a fake DigitalOcean and a fake ssh. No network. */
 import { beforeEach, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 // @ts-expect-error plain JavaScript, outside the TypeScript build
-import { main, outsideChecks } from '../../selfhost/launch.mjs';
+import { main, outsideChecks, openOwner } from '../../selfhost/launch.mjs';
 
 const TOKEN = 'dop_v1_secret_token';
 const SECRET = 'GOCSPX-google$ecret';
@@ -23,6 +25,7 @@ function fakeCloud() {
   const fetchFn = async (input: string, init: any = {}) => {
     const url = new URL(input);
     if (url.host !== 'api.digitalocean.com') {
+      if (url.pathname === '/setup/owner/status') return reply(null,204);
       if (url.protocol === 'http:') return reply({}, 308);
       return reply({}, ({ '/api/health': 200, '/api/dm/inbox': 401 } as any)[url.pathname] ?? 404);
     }
@@ -72,6 +75,7 @@ function launch(cloud: ReturnType<typeof fakeCloud>, args: string[], given: stri
     runFn: async (command: string, a: string[], o: any = {}) => {
       commands.push({ line: [command, ...a].join(' '), input: o.input });
       if (command === 'ssh-keygen') { const f = a.at(-1)!; fs.writeFileSync(f, 'PRIVATE', { mode: 0o600 }); fs.writeFileSync(`${f}.pub`, 'ssh-ed25519 AAAA riff\n'); }
+      if (command === 'npx') return over.loginCode ?? 0;
       return a.at(-1) === 'riff setup' ? setupCodes.shift() ?? 0 : 0;
     }, ...over.deps,
   });
@@ -108,13 +112,13 @@ describe('selfhost launcher', () => {
 
   it('sends answers in the order the installer asks for them', () => {
     const script = fs.readFileSync(path.join(__dirname, '../../selfhost/riff'), 'utf8');
-    expect([...script.matchAll(/^\s*(?:if .*then )?ask (\w+) "/gm)].map(m => m[1])).toEqual(['domain', 'email', 'client_id', 'client_secret', 'allowed', 'resend', 'from']);
+    expect([...script.matchAll(/^\s*(?:if .*then )?ask (\w+) "/gm)].map(m => m[1])).toEqual(['domain', 'email', 'github_id', 'github_secret', 'client_id', 'client_secret', 'allowed', 'resend', 'from']);
   });
 
   it('creates nothing without a yes', async () => {
     const cloud = fakeCloud();
     expect((await launch(cloud, [], ['n'])).code).toBe(1);
-    expect(cloud.calls).toEqual([]);
+    expect(cloud.calls.filter(c => !c.startsWith('GET /sizes'))).toEqual([]);
     expect(fs.existsSync(path.join(home, '.riff-selfhost'))).toBe(false);
   });
 
@@ -179,6 +183,108 @@ describe('selfhost launcher', () => {
   it('--destroy refuses when there is no record of a server', async () => {
     const cloud = fakeCloud();
     expect((await launch(cloud, ['--destroy'], [])).out).toContain('No server named "riff"');
-    expect(cloud.calls).toEqual([]);
+    expect(cloud.calls.filter(c => !c.startsWith('GET /sizes'))).toEqual([]);
   });
+});
+
+it('approves an owner browser over stdin after checks and offers agent login', async () => {
+  const cloud = fakeCloud();
+
+  const result = await launch(cloud, ['--owner'], ['y','owner@example.com','owner@example.com','yes',''], {deps:{withProxy:async (_domain:string, work:any) => work(async () => ({specs:[]}))}});
+  expect(result.code).toBe(0);
+  const opener = result.commands.find(c => /^(osascript|python3) /.test(c.line))!;
+  const secret = opener.input!.match(/#([0-9a-f]{64})/)![1];
+  expect(result.commands.find(c => c.line.endsWith('riff enroll-owner --stdin'))?.input)
+    .toBe(createHash('sha256').update(secret).digest('hex')+'\n');
+  expect(result.commands.some(c => c.line.includes(secret))).toBe(false);
+  expect(result.out).not.toContain(secret);
+  const login = await launch(cloud, ['--login'], [], {deps:{env:{}}});
+  expect(login.code).toBe(0);
+  expect(login.commands[0].line).toContain('StrictHostKeyChecking=yes');
+  expect(login.commands[0].line).toContain('riff owner-login --stdin');
+  expect(login.commands).toHaveLength(2);
+  expect(result.commands.at(-1)?.line).toContain('login 203-0-113-7.sslip.io');
+});
+it('stops before owner enrollment on a mistyped address', async () => {
+  const result = await launch(fakeCloud(), ['--owner'], ['y','owner@example.com','other@example.com']);
+  expect(result.code).toBe(1);
+  expect(result.commands.some(c => c.line.endsWith('riff setup owner'))).toBe(false);
+});
+
+it('uses a named cloud context and obtains pricing without requesting a token', async () => {
+  const calls: string[][] = [];
+  const exec = async (_cmd: string, args: string[]) => {
+    calls.push(args);
+    return {stdout:JSON.stringify([{slug:'s-1vcpu-2gb',price_monthly:12}])};
+  };
+  const result = await launch(fakeCloud(), ['--context','demo'], ['no'], {deps:{env:{},exec}});
+  expect(result.out).toContain('USD 12/month');
+  expect(calls).toEqual([['--context','demo','--output','json','compute','size','list']]);
+});
+
+it('reads the starter spec back and never overwrites it on repeat', async () => {
+  const {starter} = await import('../../selfhost/starter.mjs');
+  const calls: string[] = [];
+  const specs: any[] = [];
+  let content = '';
+  const owner = 'owner@example.com';
+  const call = async (name: string, args: any) => {
+    calls.push(name);
+    if (name === 'list_specs') return {specs};
+    if (name === 'create_spec') {
+      specs.push({...args,specId:'first',createdByEmail:owner,participants:[{email:owner}]});
+      return {specId:'first',meta:specs[0]};
+    }
+    if (name === 'upload_spec') { content = args.content; return {}; }
+    return {meta:specs[0],content};
+  };
+  expect(await starter(call,'Plan',owner)).toBe('first');
+  expect(await starter(call,'Plan',owner)).toBe('first');
+  expect(calls).toEqual(['list_specs','create_spec','upload_spec','get_spec','list_specs']);
+});
+
+describe('provider selection for riff setup', () => {
+  const script = fs.readFileSync(path.join(__dirname,'../../selfhost/riff'),'utf8');
+  const helpers = script.slice(script.indexOf('setting() {'), script.indexOf('cmd_setup() {'));
+  function mode(settings: string, explicit = '') {
+    const file = path.join(home,'settings');
+    fs.writeFileSync(file,settings);
+    return execFileSync('bash',['-c',helpers+'\nsetup_mode "$1"','test',explicit],
+      {env:{...process.env,ENV_FILE:file}, encoding:'utf8'}).trim();
+  }
+  it('remembers a legacy GitHub-only server and an explicit choice with both providers', () => {
+    const github = "GITHUB_CLIENT_ID='example'\nGOOGLE_CLIENT_ID=''\n";
+    expect(mode(github)).toBe('github');
+    expect(mode(github,'google')).toBe('google');
+    expect(mode(github+"GOOGLE_CLIENT_ID='other'\nRIFF_SETUP_MODE='github'")).toBe('github');
+    expect(mode("RIFF_OWNER_SETUP='1'")).toBe('owner');
+    expect(mode('')).toBe('google');
+  });
+});
+
+it('does not treat an opened browser as a successful sign-in', async () => {
+  let polls = 0;
+  const deps = {platform:'linux',runFn:async () => 0, sleep:async () => {},
+    fetchFn:async () => ({status:++polls === 1 ? 202 : 403})};
+  await expect(openOwner('riff.example.com','login',async () => 0,deps)).rejects.toThrow('not confirmed');
+  expect(polls).toBe(2);
+  const logs: string[] = [];
+  await openOwner('riff.example.com','login',async () => 0,{
+    ...deps, log:(line:string) => logs.push(line), runFn:async () => 1,
+    fetchFn:async () => ({status:++polls === 3 ? 202 : 204}),
+  });
+  expect(logs.join(' ')).toContain('sudo riff owner-login');
+  expect(polls).toBe(4);
+});
+
+it.each(['login', 'starter'])('keeps connection and management details on %s failure', async stage => {
+  const result = await launch(fakeCloud(), ['--owner'], ['y','owner@example.com','owner@example.com','yes','Plan'], {
+    loginCode: stage === 'login' ? 1 : 0,
+    deps: {withProxy: async () => {throw new Error('failed proxy');}},
+  });
+  expect(result.code).toBe(1);
+  expect(result.out).toContain('Your Riff server is ready: https://203-0-113-7.sslip.io');
+  expect(result.out).toContain('Manage it:');
+  expect(result.out).toContain('--destroy');
+  expect(result.out).toContain(stage === 'login' ? 'Agent login failed' : 'Starter setup failed');
 });
