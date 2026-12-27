@@ -300,11 +300,29 @@ contained() {
 not_root() { [ "$(compose exec -T riff id -u)" != 0 ]; }
 recent_backup() { [ -n "$(find "$BACKUP_DIR" -name 'riff-*.tgz' -mtime -2 | head -1)" ]; }
 
+upgrade_status() {
+  if [ -f /etc/systemd/system/riff-initial-upgrade.service ]; then
+    if [ -f /var/lib/riff-initial-upgrade.done ]; then
+      pass "Initial Ubuntu upgrade finished"
+    elif systemctl is-failed --quiet riff-initial-upgrade.service; then
+      fail "Initial Ubuntu upgrade failed. Check sudo journalctl -u riff-initial-upgrade.service"
+    else
+      echo "  note  Initial Ubuntu upgrade pending. Updates may still be installing in the background."
+    fi
+  fi
+  if [ -f /var/run/reboot-required ]; then
+    echo "  note  Reboot needed. Wait for updates to finish and schedule downtime."
+  else
+    echo "  note  No reboot needed at present."
+  fi
+}
+
 cmd_doctor() {
   need_setup
   local url domain exposed code
   domain=$(setting RIFF_DOMAIN); url="https://$domain"
   echo "Checking $url"
+  upgrade_status
 
   check "Settings file is readable only by root" test "$(stat -c '%a %u' "$ENV_FILE")" = "600 0"
   check "Riff container is locked down" contained riff

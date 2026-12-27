@@ -18,9 +18,7 @@ git clone https://github.com/mtata55/riff-server && cd riff-server
 node selfhost/launch.mjs
 ```
 
-By default it asks for a DigitalOcean token and Google OAuth credentials. For a fresh server, add `--owner` to authorize your browser over SSH before setting up Google or GitHub. Add `--context NAME` to reuse an existing doctl login. Read the [first sign-in and recovery instructions](selfhost/README.md#first-sign-in) first. It sets up the droplet, firewall, HTTPS and Riff, then runs a security check. `--destroy` removes it all.
-
-**Experimental:** the launcher has passed automated tests but has not yet been proven on a real droplet.
+The experimental launcher sets up a 1 GB server with swap, a firewall, HTTPS and Riff. It asks for a DigitalOcean token and shows the live price before approval. Optionally add `--context NAME` to reuse a doctl login. Sign in as the owner through your browser and SSH. Configure Google or GitHub when inviting people, or use `--provider-first` to start with Google. Read the [first sign-in and recovery instructions](selfhost/README.md#first-sign-in). Use `--destroy` to remove the installation.
 
 See [`selfhost/README.md`](selfhost/README.md) for other servers, updates, backups and what the check covers.
 
@@ -33,7 +31,7 @@ When a user asks you to set up a Riff server on DigitalOcean:
 1. Check that Node 22+, git and ssh are installed, then clone this repo somewhere permanent: the user needs it later to resume or delete the server.
 2. Tell the user what will be created (a droplet, a firewall and an SSH key) and that DigitalOcean will charge them until it is deleted. Ask which region they want and whether they have a domain to use.
 3. Never ask for the DigitalOcean token or the Google client secret in chat, and never read, store or pass them yourself.
-4. Have the operator run the launcher in a private terminal. For a new installation offer `--owner` and, if available, `--context NAME`. Give them one command with the full path to your clone and their choices filled in, leaving out `--domain` if they have none:
+4. Have the operator run the launcher in a private terminal. If they already use doctl, offer `--context NAME`. Give them one command with the full path to your clone and their choices filled in, leaving out `--domain` if they have none:
 
    ```bash
    cd /path/to/riff-server && node selfhost/launch.mjs --region REGION --domain DOMAIN

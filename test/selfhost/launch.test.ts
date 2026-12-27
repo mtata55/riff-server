@@ -36,6 +36,8 @@ function fakeCloud() {
     if (failOn === call) { failOn = ''; throw new Error('timeout'); }
     const body = init.body && JSON.parse(init.body);
     const page = { links: {} };
+    if (call === 'GET /sizes') return reply({sizes:[{slug:'s-1vcpu-1gb',price_monthly:7}]});
+    if (call === 'GET /tags') return reply({tags:db.tags.map((name:string) => ({name}))});
     if (call === 'POST /tags') { if (!db.tags.includes(body.name)) db.tags.push(body.name); return reply({ tag: body }, 201); }
     if (call === 'GET /account/keys') return reply({ ssh_keys: db.keys, ...page });
     if (call === 'POST /account/keys') { const k = { id: next++, ...body }; db.keys.push(k); return reply({ ssh_key: k }, 201); }
@@ -87,7 +89,7 @@ const originals = (db: any) => [db.droplets, db.firewalls, db.keys].map((l: any[
 describe('selfhost launcher', () => {
   it('creates a protected droplet and hands the settings to the installer', async () => {
     const cloud = fakeCloud();
-    const { code, out, commands } = await launch(cloud, [], ['y', ...google]);
+    const { code, out, commands } = await launch(cloud, ['--provider-first'], ['y', ...google]);
     expect(out).toContain('Your Riff server is ready: https://203-0-113-7.sslip.io');
     expect(code).toBe(0);
 
@@ -118,27 +120,27 @@ describe('selfhost launcher', () => {
   it('creates nothing without a yes', async () => {
     const cloud = fakeCloud();
     expect((await launch(cloud, [], ['n'])).code).toBe(1);
-    expect(cloud.calls.filter(c => !c.startsWith('GET /sizes'))).toEqual([]);
+    expect(cloud.calls.filter(c => !c.startsWith('GET '))).toEqual([]);
     expect(fs.existsSync(path.join(home, '.riff-selfhost'))).toBe(false);
   });
 
   it.each(['POST /tags', 'POST /account/keys', 'POST /firewalls', 'POST /droplets', 'GET /droplets/102'])('resumes after %s fails, without duplicates', async call => {
     const cloud = fakeCloud();
     cloud.failNext(call);
-    expect((await launch(cloud, [], ['y'])).out).toContain('again to resume');
+    expect((await launch(cloud, ['--provider-first'], ['y'])).out).toContain('again to resume');
     expect((await launch(cloud, [], google)).code).toBe(0);
     expect(originals(cloud.db)).toEqual([2, 2, 2]);
   });
 
   it('asks for the Google details again when setup fails', async () => {
-    const { code, commands } = await launch(fakeCloud(), [], ['y', 'admin@example.com', ID, 'wrong', 'y', ...google], { setupCodes: [1, 0] });
+    const { code, commands } = await launch(fakeCloud(), ['--provider-first'], ['y', 'admin@example.com', ID, 'wrong', 'y', ...google], { setupCodes: [1, 0] });
     expect(code).toBe(0);
     expect(commands.filter(c => c.line.endsWith('riff setup'))).toHaveLength(2);
   });
 
   it('waits for your own domain to point at the server', async () => {
     let tries = 0;
-    const { code, out } = await launch(fakeCloud(), ['--domain', 'riff.example.com'], ['y', ...google], {
+    const { code, out } = await launch(fakeCloud(), ['--provider-first','--domain', 'riff.example.com'], ['y', ...google], {
       deps: { lookup: async () => (++tries < 3 ? ['198.51.100.1'] : ['203.0.113.7']) },
     });
     expect(code).toBe(0);
@@ -146,7 +148,7 @@ describe('selfhost launcher', () => {
   });
 
   it('does not report success when Riff is exposed directly', async () => {
-    const { code, out } = await launch(fakeCloud(), [], ['y', ...google], { deps: { closed: async () => false } });
+    const { code, out } = await launch(fakeCloud(), ['--provider-first'], ['y', ...google], { deps: { closed: async () => false } });
     expect(code).toBe(1);
     expect(out).toContain('FAIL  Riff is not reachable except through HTTPS');
     expect(out).not.toContain('is ready');
@@ -159,7 +161,7 @@ describe('selfhost launcher', () => {
 
   it('--destroy removes only what it created', async () => {
     const cloud = fakeCloud();
-    await launch(cloud, ['--tag', 'riff-test'], ['y', ...google]);
+    await launch(cloud, ['--provider-first','--tag', 'riff-test'], ['y', ...google]);
     expect(cloud.db.droplets[1].tags).toContain('riff-test');
     expect((await launch(cloud, ['--destroy'], ['nope'])).out).toContain('Nothing was deleted');
     expect(originals(cloud.db)).toEqual([2, 2, 2]);
@@ -183,7 +185,7 @@ describe('selfhost launcher', () => {
   it('--destroy refuses when there is no record of a server', async () => {
     const cloud = fakeCloud();
     expect((await launch(cloud, ['--destroy'], [])).out).toContain('No server named "riff"');
-    expect(cloud.calls.filter(c => !c.startsWith('GET /sizes'))).toEqual([]);
+    expect(cloud.calls.filter(c => !c.startsWith('GET '))).toEqual([]);
   });
 });
 
@@ -203,7 +205,7 @@ it('approves an owner browser over stdin after checks and offers agent login', a
   expect(login.commands[0].line).toContain('StrictHostKeyChecking=yes');
   expect(login.commands[0].line).toContain('riff owner-login --stdin');
   expect(login.commands).toHaveLength(2);
-  expect(result.commands.at(-1)?.line).toContain('login 203-0-113-7.sslip.io');
+  expect(result.commands.at(-2)?.line).toContain('login 203-0-113-7.sslip.io');
 });
 it('stops before owner enrollment on a mistyped address', async () => {
   const result = await launch(fakeCloud(), ['--owner'], ['y','owner@example.com','other@example.com']);
@@ -215,11 +217,11 @@ it('uses a named cloud context and obtains pricing without requesting a token', 
   const calls: string[][] = [];
   const exec = async (_cmd: string, args: string[]) => {
     calls.push(args);
-    return {stdout:JSON.stringify([{slug:'s-1vcpu-2gb',price_monthly:12}])};
+    return {stdout:JSON.stringify([{slug:'s-1vcpu-1gb',price_monthly:12}])};
   };
   const result = await launch(fakeCloud(), ['--context','demo'], ['no'], {deps:{env:{},exec}});
   expect(result.out).toContain('USD 12/month');
-  expect(calls).toEqual([['--context','demo','--output','json','compute','size','list']]);
+  expect(calls).toContainEqual(['--context','demo','--output','json','compute','size','list']);
 });
 
 it('reads the starter spec back and never overwrites it on repeat', async () => {
@@ -287,4 +289,112 @@ it.each(['login', 'starter'])('keeps connection and management details on %s fai
   expect(result.out).toContain('Manage it:');
   expect(result.out).toContain('--destroy');
   expect(result.out).toContain(stage === 'login' ? 'Agent login failed' : 'Starter setup failed');
+});
+
+it('explains costs and scopes before asking for credentials, then quotes the live price', async () => {
+  const cloud = fakeCloud();
+  const {out, commands, code} = await launch(cloud, [], ['y','yes',TOKEN,'yes',google[0],google[0],'n'], {deps:{env:{}}});
+  expect(code).toBe(0);
+  expect(out).toMatch(/stays on.*hosting company.*own account.*payment method.*approximately USD 6.*until you delete.*signup page.*Custom Scopes.*create, read and delete.*droplet, firewall, ssh_key and tag.*cannot be edited.*token page.*token \(hidden\).*not been verified.*USD 7\/month.*Continue\?/s);
+  expect(commands[0].line).toContain('/registrations/new');
+  expect(commands[1].line).toContain('/account/api/tokens');
+  expect(cloud.db.droplets[1].size).toBe('s-1vcpu-1gb');
+  expect(commands.some(c => c.line.endsWith('riff setup owner'))).toBe(true);
+  expect(commands.at(-1)?.line).toContain('systemctl start --no-block riff-initial-upgrade.service');
+  expect(out).toContain('updates are still installing');
+  expect(out).not.toContain(TOKEN);
+});
+
+it.each(['tags','firewalls','droplets','account/keys','sizes'])('requires access to %s before creation', async route => {
+  const cloud = fakeCloud();
+  cloud.failNext('GET /' + route);
+  expect((await launch(cloud, [], [])).code).toBe(1);
+  expect(cloud.calls.every(c => c.startsWith('GET '))).toBe(true);
+});
+
+it('starts background updates even after browser sign-in fails', async () => {
+  const cloud = fakeCloud();
+  const fetchFn = (url:string, init:any) => url.endsWith('/setup/owner/status')
+    ? Promise.resolve(new Response(null,{status:403})) : cloud.fetchFn(url,init);
+  const result = await launch(cloud, [], ['y',google[0],google[0]], {deps:{fetchFn}});
+  expect(result.out).toContain('not confirmed');
+  expect(result.commands.at(-1)?.line).toContain('systemctl start --no-block');
+});
+
+it.each(['token','doctl'])('recovers after partial deletion via %s without printing credentials', async route => {
+  const cloud = fakeCloud();
+  await launch(cloud, [], ['y',google[0],google[0],'n']);
+  const tag = cloud.db.tags[1];
+  let denied = true;
+  const fetchFn = (url:string, init:any) => denied && init.method === 'DELETE' && url.includes('/firewalls/')
+    ? Promise.resolve(Response.json({message:TOKEN},{status:403})) : cloud.fetchFn(url,init);
+  const exec = async (_cmd:string, args:string[]) => {
+    const [kind,action,id] = args.slice(5);
+    const key = kind === 'ssh-key' ? 'keys' : kind+'s';
+    if (action === 'delete') {
+      if (denied && kind === 'firewall') throw new Error('403 Forbidden ' + TOKEN);
+      cloud.db[key] = cloud.db[key].filter((v:any) => String(v.id ?? v) !== id);
+      return {stdout:''};
+    }
+    return {stdout:JSON.stringify(key === 'tags' ? cloud.db.tags.map((name:string) => ({name})) : cloud.db[key])};
+  };
+  const destroy = () => launch(cloud, route === 'token' ? ['--destroy'] : ['--destroy','--context','demo'], ['riff'], {deps:{fetchFn,exec}});
+  const {out,code} = await destroy();
+  expect(code).toBe(1);
+  expect(out).toContain('Deleted: droplet riff');
+  expect(out).toContain('billable droplet is gone');
+  expect(out).toContain('Remaining: firewall ' + tag);
+  expect(out).toContain('403 Forbidden');
+  expect(out).toContain('firewall:delete');
+  expect(out).toContain('Deleted: SSH key ' + tag);
+  expect(out).toContain('Deleted: tag ' + tag);
+  expect(out).toContain('--destroy again');
+  expect(out).not.toContain(TOKEN);
+  const file = path.join(home,'.riff-selfhost/riff/state.json');
+  expect(fs.existsSync(file)).toBe(true);
+  denied = false;
+  expect((await destroy()).code).toBe(0);
+  expect(fs.existsSync(file)).toBe(false);
+  expect(originals(cloud.db)).toEqual([1,1,1]);
+});
+
+it('keeps the firewall and discovery tag when the droplet may still be billed', async () => {
+  const cloud = fakeCloud();
+  await launch(cloud, [], ['y',google[0],google[0],'n']);
+  cloud.failNext('DELETE /droplets/102');
+  const {out,code} = await launch(cloud,['--destroy'],['riff']);
+  expect(code).toBe(1);
+  expect(out).toContain('may still be billed');
+  expect(originals(cloud.db)).toEqual([2,2,1]);
+  expect(cloud.db.tags).toHaveLength(2);
+  expect((await launch(cloud,['--destroy'],['riff'])).code).toBe(0);
+});
+
+it('resumes a saved provider-first install from before the owner flag existed', async () => {
+  const cloud = fakeCloud();
+  cloud.failNext('POST /droplets');
+  await launch(cloud, ['--provider-first'], ['y']);
+  const file = path.join(home,'.riff-selfhost/riff/state.json');
+  const state = JSON.parse(fs.readFileSync(file,'utf8'));
+  delete state.owner;
+  state.size = 's-1vcpu-2gb';
+  fs.writeFileSync(file,JSON.stringify(state));
+  const result = await launch(cloud, [], google);
+  expect(result.code).toBe(0);
+  expect(result.commands.some(c => c.line.endsWith('riff setup'))).toBe(true);
+  expect(cloud.db.droplets[1].size).toBe(state.size);
+});
+
+it('retains local state when the last firewall read cannot confirm deletion', async () => {
+  const cloud = fakeCloud();
+  await launch(cloud, [], ['y',google[0],google[0],'n']);
+  let reads = 0;
+  const fetchFn = (url:string, init:any) => init.method === 'GET' && url.includes('/firewalls') && ++reads === 2
+    ? Promise.resolve(Response.json({message:TOKEN},{status:403})) : cloud.fetchFn(url,init);
+  const result = await launch(cloud,['--destroy'],['riff'],{deps:{fetchFn}});
+  expect(result.code).toBe(1);
+  expect(result.out).toContain('Unknown: firewall');
+  expect(result.out).toContain('firewall:read');
+  expect(result.out).not.toContain(TOKEN);
+  expect((await launch(cloud,['--destroy'],['riff'])).code).toBe(0);
 });

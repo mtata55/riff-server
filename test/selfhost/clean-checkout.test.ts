@@ -46,7 +46,7 @@ require('node:readline').createInterface({input:process.stdin}).on('line', line 
             '/api/health':200,'/api/dm/inbox':401,'/setup/owner/status':204,
           }[pathname] ?? 404)};
         }
-        return Response.json({ssh_key:{id:1},droplet:{status:'active',networks:{v4:[{type:'public',ip_address:ip}]}}});
+        return Response.json({sizes:[{slug:'s-1vcpu-1gb',price_monthly:6}],tags:[],droplets:[],ssh_keys:[],firewalls:[],ssh_key:{id:1},droplet:{status:'active',networks:{v4:[{type:'public',ip_address:ip}]}}});
       },
     });
   `], {cwd, encoding:'utf8',timeout:5000,env:{HOME:cwd,TITLE:title,PATH:cwd+path.delimiter+process.env.PATH}});
