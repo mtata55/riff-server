@@ -1,13 +1,13 @@
 #cloud-config
 # Paste into "Add initialization scripts" when creating an Ubuntu 24.04 droplet
-# (2 GB memory recommended), with an SSH key selected. Then SSH in and run:
-#   sudo riff setup
+# (1 GB memory with swap), with an SSH key selected. Then SSH in and run:
+#   sudo riff setup owner
 #
 # Contains no secrets, and must not: any program on the droplet can read this
 # text. Only someone with your SSH key can run setup, so nobody else can claim
 # the server first. Nothing listens on the web ports until setup has run.
 package_update: true
-package_upgrade: true
+package_upgrade: false
 packages: [docker.io, docker-buildx, docker-compose-v2, git, curl, openssl, ufw, unattended-upgrades]
 ssh_pwauth: false
 write_files:
@@ -17,6 +17,57 @@ write_files:
       APT::Periodic::Unattended-Upgrade "1";
       Unattended-Upgrade::Automatic-Reboot "true";
       Unattended-Upgrade::Automatic-Reboot-Time "04:00";
+  - path: /etc/docker/daemon.json
+    content: |
+      {"live-restore":true}
+  - path: /etc/systemd/system/riff-initial-upgrade.timer
+    content: |
+      [Unit]
+      Description=Fallback for manual setup or an interrupted launcher
+      ConditionPathExists=!/var/lib/riff-initial-upgrade.done
+      [Timer]
+      OnActiveSec=15min
+      [Install]
+      WantedBy=timers.target
+  - path: /etc/systemd/system/riff-initial-upgrade.service
+    content: |
+      [Unit]
+      Description=Install initial Ubuntu updates
+      After=cloud-final.service
+      ConditionPathExists=!/var/lib/riff-initial-upgrade.done
+      [Service]
+      Type=oneshot
+      Nice=19
+      IOSchedulingClass=idle
+      Environment=DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 NEEDRESTART_MODE=l LC_ALL=C
+      ExecStart=/usr/local/sbin/riff-initial-upgrade
+  - path: /usr/local/sbin/riff-initial-upgrade
+    permissions: '0755'
+    content: |
+      #!/bin/sh
+      set -eu
+      errors=$(mktemp)
+      trap 'rm -f "$errors"' EXIT
+      # The dpkg timeout does not cover the apt archive lock.
+      until apt-get -o DPkg::Lock::Timeout=-1 -o Dpkg::Options::=--force-confold -y dist-upgrade 2>"$errors"; do
+        cat "$errors" >&2
+        grep -Eq 'Could not get lock|Unable to acquire .*lock|Unable to lock directory' "$errors" || exit 1
+        sleep 10
+      done
+      cat "$errors" >&2
+      # The next unattended-upgrades run might be after 04:00. A transient
+      # timer disappears on reboot and checks the marker again before acting.
+      if [ -f /var/run/reboot-required ]; then
+        day=$(date +%F)
+        # Leave at least 15 minutes for onboarding, even just before 04:00.
+        if [ "$(date -d "$day 04:00" +%s)" -le "$(( $(date +%s) + 900 ))" ]; then
+          day=$(date -d "$day + 1 day" +%F)
+        fi
+        systemd-run --unit=riff-initial-reboot --on-calendar="$day 04:00:00" \
+          --timer-property=AccuracySec=1s \
+          /bin/sh -c 'if [ -f /var/run/reboot-required ]; then exec /usr/bin/systemctl reboot; fi'
+      fi
+      touch /var/lib/riff-initial-upgrade.done
 runcmd:
   - |
     set -eu
@@ -34,6 +85,8 @@ runcmd:
       echo '/swapfile none swap sw 0 0' >> /etc/fstab
     fi
     systemctl enable --now docker
+    systemctl daemon-reload
+    systemctl enable --now riff-initial-upgrade.timer
     git clone https://github.com/mtata55/riff-server.git /opt/riff
     ln -s /opt/riff/selfhost/riff /usr/local/bin/riff
-    echo 'Riff is ready to set up. Run: sudo riff setup' > /etc/motd
+    echo 'Riff is ready to set up. Run: sudo riff setup owner. Ubuntu updates run in the background. Check sudo riff doctor.' > /etc/motd

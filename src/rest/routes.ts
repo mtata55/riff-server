@@ -313,6 +313,23 @@ router.post('/specs/:specId/join', requireScope(SCOPES.SPECS_WRITE), async (req:
   }
 });
 
+// Links guide existing participants through sign-in. Membership remains a
+// separate creator decision. Revoking the link does not remove membership.
+router.post('/specs/:specId/invite-link', requireScope(SCOPES.SPECS_WRITE), requireSpecCreator, async (req, res) => {
+  const specId = p(req, 'specId');
+  const email = String(req.body?.email || '').trim().toLowerCase();
+  const meta = await specStore.readMeta(specId);
+  if (!email || !meta.participants.some(person => person.email?.toLowerCase() === email)) {
+    res.status(400).json({error:'Add this participant before creating a link.'}); return;
+  }
+  if (req.body.revoke === true) {
+    await inviteStore.revokeSpecInvite(specId, email);
+    res.json({revoked:true}); return;
+  }
+  const invite = await inviteStore.createInvite(email, req.user!.email, getParticipantName(req), null, specId);
+  res.set('Cache-Control','no-store').json({path:'/invite/' + invite.token, expiresAt:invite.expiresAt});
+});
+
 router.post('/specs/:specId/invite', requireScope(SCOPES.SPECS_WRITE), requireSpecCreator, async (req: Request, res: Response) => {
   try {
     const body = req.body as Record<string, unknown>;
@@ -325,7 +342,7 @@ router.post('/specs/:specId/invite', requireScope(SCOPES.SPECS_WRITE), requireSp
         participants: body.participants,
       });
       const result = await specLifecycle.inviteParticipants(params);
-      res.json(result);
+      res.set('Cache-Control', 'no-store').json(result);
     } else {
       const params = inviteParticipantSchema.parse({
         specId: p(req, 'specId'),
@@ -334,7 +351,7 @@ router.post('/specs/:specId/invite', requireScope(SCOPES.SPECS_WRITE), requireSp
         email: String(body.email || ''),
       });
       const result = await specLifecycle.inviteParticipant(params);
-      res.json(result);
+      res.set('Cache-Control', 'no-store').json(result);
     }
   } catch (err: unknown) {
     res.status(400).json({ error: safeError(err) });

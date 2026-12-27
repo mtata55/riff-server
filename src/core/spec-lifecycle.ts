@@ -5,6 +5,8 @@ import * as specStore from '../store/spec-store.js';
 import * as versionStore from '../store/version-store.js';
 import * as changelogStore from '../store/changelog-store.js';
 import { eventBus } from '../sse/event-bus.js';
+import { createInvite } from '../store/invite-store.js';
+import { listAvailableProviders } from '../auth/federation.js';
 import { sendInviteEmail } from '../notifications/email.js';
 
 export async function createSpec(params: {
@@ -258,13 +260,32 @@ export async function getSpec(params: {
   return { meta, content, discussions };
 }
 
+type Invitation = {
+  participant: Participant;
+  alreadyJoined?: boolean;
+  inviteUrl?: string;
+  expiresAt?: string;
+  signInConfigured?: boolean;
+};
+
+async function signInLink(meta: SpecMeta, email: string, inviter: string) {
+  if (!meta.createdByEmail) return {};
+  const base = process.env.RIFF_BASE_URL || process.env.SPEC_COLLAB_BASE_URL || 'http://localhost:3100';
+  const invite = await createInvite(email, meta.createdByEmail, inviter, null, meta.specId);
+  return {
+    inviteUrl: new URL('/invite/' + invite.token, base).href,
+    expiresAt: invite.expiresAt,
+    signInConfigured: listAvailableProviders().length > 0,
+  };
+}
+
 export async function inviteParticipant(params: {
   specId: string;
   invitedBy: string;
   participantName: string;
   email: string;
   skipEmail?: boolean;
-}): Promise<{ participant: Participant; alreadyJoined?: boolean; emailSent: boolean }> {
+}): Promise<Invitation & {emailSent: boolean}> {
   const specDir = specStore.getSpecDir(params.specId);
 
   return withSpecLock(specDir, async () => {
@@ -277,7 +298,11 @@ export async function inviteParticipant(params: {
     const now = new Date().toISOString();
     const existing = meta.participants.find(p => p.name === params.participantName);
 
-    // Update email regardless
+    if (existing?.email && existing.email.trim().toLowerCase() !== params.email.trim().toLowerCase()) {
+      throw new Error('This participant name is already associated with another address');
+    }
+    const link = await signInLink(meta, params.email, params.invitedBy);
+
     const emails = await specStore.readEmails(params.specId);
     emails[params.participantName] = params.email;
     await specStore.writeEmails(params.specId, emails);
@@ -289,9 +314,10 @@ export async function inviteParticipant(params: {
         existing.email = params.email;
         await specStore.writeMeta(params.specId, meta);
       }
+      let emailSent = false;
       if (!params.skipEmail) {
         const baseUrl = process.env.RIFF_BASE_URL || process.env.SPEC_COLLAB_BASE_URL || 'http://localhost:3100';
-        await sendInviteEmail({
+        emailSent = await sendInviteEmail({
           specId: params.specId,
           specTitle: meta.title,
           invitedBy: params.invitedBy,
@@ -299,7 +325,7 @@ export async function inviteParticipant(params: {
           baseUrl,
         });
       }
-      return { participant: existing, alreadyJoined: true, emailSent: !params.skipEmail };
+      return { participant: existing, alreadyJoined: true, emailSent, ...link };
     }
 
     const participant: Participant = {
@@ -336,7 +362,7 @@ export async function inviteParticipant(params: {
       });
     }
 
-    return { participant, emailSent };
+    return { participant, emailSent, ...link };
   });
 }
 
@@ -344,8 +370,8 @@ export async function inviteParticipants(params: {
   specId: string;
   invitedBy: string;
   participants: Array<{ name: string; email: string }>;
-}): Promise<{ results: Array<{ participant: Participant; alreadyJoined?: boolean }>; emailSent: boolean }> {
-  const results: Array<{ participant: Participant; alreadyJoined?: boolean }> = [];
+}): Promise<{ results: Invitation[]; emailSent: boolean }> {
+  const results: Invitation[] = [];
 
   for (const p of params.participants) {
     const result = await inviteParticipant({
@@ -355,7 +381,8 @@ export async function inviteParticipants(params: {
       email: p.email,
       skipEmail: true,
     });
-    results.push({ participant: result.participant, ...(result.alreadyJoined ? { alreadyJoined: true } : {}) });
+    const {emailSent: _skipped, ...invitation} = result;
+    results.push(invitation);
   }
 
   const baseUrl = process.env.RIFF_BASE_URL || process.env.SPEC_COLLAB_BASE_URL || 'http://localhost:3100';

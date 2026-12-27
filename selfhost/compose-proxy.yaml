@@ -1,0 +1,18 @@
+# For a TLS reverse proxy on the same trusted host. Supply a pinned RIFF_IMAGE.
+services:
+  riff:
+    image: ${RIFF_IMAGE:?set RIFF_IMAGE to the published image digest}
+    env_file: [/etc/riff/riff.env]
+    environment:
+      RIFF_HOST: 0.0.0.0
+      RIFF_DATA_DIR: /data
+      RIFF_TRUST_PROXY: uniquelocal
+    ports: ["127.0.0.1:3100:3100"]
+    volumes: [data:/data]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+volumes:
+  data:

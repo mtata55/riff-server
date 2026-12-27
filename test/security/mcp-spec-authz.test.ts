@@ -168,6 +168,9 @@ describe('MCP spec authorization (pentest F02-F04)', () => {
       arguments: { participants: [{ name: 'carol', email: 'carol-authz@test.com' }] },
     });
     expect(inv.isError).not.toBe(true);
+    const [invite] = parse(inv).result.results;
+    expect(new URL(invite.inviteUrl).pathname).toMatch(/^\/invite\/mtk_/);
+    expect(Date.parse(invite.expiresAt)).toBeGreaterThan(Date.now());
     await o.close();
   });
 

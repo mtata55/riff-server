@@ -5,7 +5,7 @@
 #   riff backup           save all data to /var/backups/riff
 #   riff restore FILE     replace all data with a backup
 #   riff update [REF]     back up, move to REF (default origin/main), roll back on failure
-#   riff logs | status
+#   riff logs | status | audit | test-email | owner-login | enroll-owner
 set -euo pipefail
 umask 077
 
@@ -16,9 +16,23 @@ HERE=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
 REPO=$(dirname "$HERE")
 
 die() { echo "Error: $*" >&2; exit 1; }
-compose() { docker compose --env-file "$ENV_FILE" -f "$HERE/compose.yaml" "$@"; }
+compose() {
+  local RIFF_IMAGE=riff-server:local
+  if [ -f /etc/riff-image ]; then
+    RIFF_IMAGE=$(cat /etc/riff-image)
+    [[ "$RIFF_IMAGE" =~ ^ghcr\.io/[a-z0-9._-]+/riff-server@sha256:[0-9a-f]{64}$ ]] || die "invalid pinned image"
+  fi
+  export RIFF_IMAGE
+  docker compose --env-file "$ENV_FILE" -f "$HERE/compose.yaml" "$@"
+}
 # Values are written single-quoted, one per line.
-setting() { [ -f "$ENV_FILE" ] || return 0; sed -n "s/^$1='\(.*\)'\$/\1/p" "$ENV_FILE" | tail -1; }
+setting() {
+  [ -f "$ENV_FILE" ] || return 0
+  local value
+  value=$(sed -n "s/^$1=//p" "$ENV_FILE" | tail -1)
+  if [[ "$value" == \'*\' || "$value" == \"*\" ]]; then value=${value%?}; value=${value#?}; fi
+  printf '%s' "$value"
+}
 need_setup() { [ -f "$ENV_FILE" ] || die "not set up yet. Run: sudo riff setup"; }
 
 # ask VAR "Question" [default] [secret|optional|secret_optional]
@@ -38,11 +52,31 @@ ask() {
   printf -v "$var" '%s' "$answer"
 }
 
+setup_mode() {
+  local saved
+  saved=$(setting RIFF_SETUP_MODE)
+  if [ -n "${1:-}" ]; then
+    echo "$1"
+  elif [ "$(setting RIFF_OWNER_SETUP)" = 1 ]; then
+    echo owner
+  elif [ -n "$(setting GITHUB_CLIENT_ID)" ] && { [ "$saved" = github ] || [ -z "$(setting GOOGLE_CLIENT_ID)" ]; }; then
+    echo github
+  else
+    echo google
+  fi
+}
+
 cmd_setup() {
+  local mode owner=0 confirmed github_id github_secret link
+  mode=$(setup_mode "${1:-}")
+  link=$(setting RIFF_OWNER_LINK)
   local c domain email client_id client_secret allowed resend from priv pub tmp
   for c in docker curl openssl git tar; do command -v "$c" >/dev/null || die "$c is not installed"; done
   docker compose version >/dev/null 2>&1 || die "the Docker Compose plugin is not installed"
 
+  [[ "$mode" =~ ^(google|github|owner)$ ]] || die "setup accepts google, github or owner"
+  github_id=$(setting GITHUB_CLIENT_ID); github_secret=$(setting GITHUB_CLIENT_SECRET)
+  client_id=$(setting GOOGLE_CLIENT_ID); client_secret=$(setting GOOGLE_CLIENT_SECRET)
   echo "Point your domain's DNS at this server before you continue."
   while :; do
     ask domain "Domain (e.g. riff.example.com)" "$(setting RIFF_DOMAIN)"
@@ -51,10 +85,31 @@ cmd_setup() {
     echo "  Enter only the name, without https:// or a path."
   done
   while :; do
-    ask email "Your email (first user; must match your Google account)" "$(setting RIFF_ADMIN_EMAIL)"
+    ask email "Your email (first user)" "$(setting RIFF_ADMIN_EMAIL)"
     [[ "$email" =~ ^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$ ]] && break
     echo "  That is not an email address."
   done
+  email=${email,,}
+  if [ "$mode" != owner ] && [ "$(setting RIFF_OWNER_SETUP)" = 1 ]; then
+    [ "$email" = "$(setting RIFF_ADMIN_EMAIL)" ] || die "The owner address cannot be changed here"
+    echo "Confirm that you control this provider account. This allows it to sign in as the existing owner."
+    read -rp "Type $mode:$email to authorize linking: " confirmed || die "approval required"
+    [ "$confirmed" = "$mode:$email" ] || die "approval did not match"
+    link=$confirmed
+  fi
+  if [ "$mode" = owner ]; then
+    if [ -f "$ENV_FILE" ]; then
+      [ "$(setting RIFF_OWNER_SETUP)" = 1 ] && [ "$email" = "$(setting RIFF_ADMIN_EMAIL)" ] && [ "$domain" = "$(setting RIFF_DOMAIN)" ] || die "Cannot replace an existing installation"
+    fi
+    read -rp "Repeat your email to confirm: " confirmed || die "confirmation required"
+    [ "${confirmed,,}" = "$email" ] || die "email mismatch"
+    [ -z "$client_id$github_id" ] || die "Sign-in is already configured"
+    owner=1
+  elif [ "$mode" = github ]; then
+    echo "Register a GitHub OAuth app with callback https://$domain/oauth/github/callback"
+    ask github_id "GitHub client ID" "$github_id"
+    ask github_secret "GitHub client secret (hidden)" "$github_secret" secret
+  else
   cat <<EOF
 
 Create a Google OAuth client: https://console.cloud.google.com/apis/credentials
@@ -64,8 +119,10 @@ Create a Google OAuth client: https://console.cloud.google.com/apis/credentials
 EOF
   ask client_id "Google client ID" "$(setting GOOGLE_CLIENT_ID)"
   ask client_secret "Google client secret (hidden)" "$(setting GOOGLE_CLIENT_SECRET)" secret
+  fi
   ask allowed "Only allow one email domain, e.g. example.com (Enter for none)" "$(setting RIFF_ALLOWED_DOMAIN)" optional
   allowed=${allowed,,}
+  if [ "$owner" = 1 ] && [ -n "$allowed" ]; then die "Configure teammate sign-in before enabling a domain"; fi
   if [ -n "$allowed" ] && [ "${email##*@}" != "$allowed" ]; then die "$email is outside $allowed, so you could not sign in"; fi
   ask resend "Resend API key, for invite and security emails (hidden, Enter to skip)" "$(setting RESEND_API_KEY)" secret_optional
   from=$(setting RIFF_FROM_EMAIL)
@@ -91,20 +148,40 @@ RIFF_JWT_PRIVATE_KEY='$priv'
 RIFF_JWT_PUBLIC_KEY='$pub'
 RIFF_ADMIN_EMAIL='$email'
 RIFF_SELF_SIGNUP='false'
+RIFF_SETUP_MODE='$mode'
+RIFF_OWNER_SETUP='$owner'
+RIFF_OWNER_LINK='$link'
+GITHUB_CLIENT_ID='$github_id'
+GITHUB_CLIENT_SECRET='$github_secret'
 RIFF_ALLOWED_DOMAIN='$allowed'
 GOOGLE_CLIENT_ID='$client_id'
 GOOGLE_CLIENT_SECRET='$client_secret'
 RESEND_API_KEY='$resend'
 RIFF_FROM_EMAIL='$from'
 EOF
+  # Keep unrelated operator settings verbatim, never evaluate a dotenv file as shell.
+  if [ -f "$ENV_FILE" ]; then
+    awk 'NR==FNR {if (/^[A-Z_]+=/) {split($0,a,"="); managed[a[1]]=1}; next}
+      {key=$0; sub(/^[[:space:]]*(export[[:space:]]+)?/,"",key); sub(/[[:space:]]*=.*/,"",key)}
+      !managed[key] && !/^# Written by / {print}' "$tmp" "$ENV_FILE" >> "$tmp"
+  fi
   chmod 600 "$tmp"; mv "$tmp" "$ENV_FILE"
 
-  echo "Building and starting Riff. The first build takes a few minutes."
-  compose up -d --build --wait || die "Riff did not start. See: sudo riff logs"
+  if [ -f /etc/riff-image ]; then
+    compose up -d --no-build --wait || die "Could not start the pinned release"
+  else
+    echo "Building and starting Riff. The first build takes a few minutes."
+    compose up -d --build --wait || die "Riff did not start. See: sudo riff logs"
+  fi
   install_backup_timer
   cmd_backup
   cmd_doctor
   echo
+  if [ "$owner" = 1 ]; then
+    echo "The launcher opens your browser. For manual first sign-in run sudo riff enroll-owner."
+    echo "Return later with sudo riff owner-login. Keep sign-in links private."
+    return
+  fi
   echo "Sign in at https://$domain as $email. Others join when you message them or add them to a group or spec."
 }
 
@@ -169,6 +246,9 @@ cmd_restore() {
   rm -rf "$dir/../restore.new"; mkdir "$dir/../restore.new"
   tar -xzf "$file" -C "$dir/../restore.new"
   cmd_backup
+  if [ -d "$dir/.owner-enrolled" ] && [ ! -d "$dir/../restore.new/.owner-enrolled" ]; then
+    die "Refusing to reopen owner enrollment from an earlier backup"
+  fi
   compose stop riff >/dev/null 2>&1
   find "$dir" -mindepth 1 -delete
   cp -a "$dir/../restore.new/." "$dir/"
@@ -178,6 +258,7 @@ cmd_restore() {
 }
 
 cmd_update() {
+  [ ! -f /etc/riff-image ] || die "Pinned image installation. Update installer and image together."
   need_setup
   local ref=${1:-origin/main} previous target
   cd "$REPO"
@@ -219,11 +300,34 @@ contained() {
 not_root() { [ "$(compose exec -T riff id -u)" != 0 ]; }
 recent_backup() { [ -n "$(find "$BACKUP_DIR" -name 'riff-*.tgz' -mtime -2 | head -1)" ]; }
 
+upgrade_status() {
+  if [ -f /etc/systemd/system/riff-initial-upgrade.service ]; then
+    if [ -f /var/lib/riff-initial-upgrade.done ]; then
+      pass "Initial Ubuntu upgrade finished"
+    elif systemctl is-failed --quiet riff-initial-upgrade.service; then
+      fail "Initial Ubuntu upgrade failed. Check sudo journalctl -u riff-initial-upgrade.service"
+    else
+      echo "  note  Initial Ubuntu upgrade pending. Updates may still be installing in the background."
+    fi
+  fi
+  if [ -f /var/run/reboot-required ]; then
+    if apt-config dump | grep -Fx 'Unattended-Upgrade::Automatic-Reboot "true";' >/dev/null &&
+       apt-config dump | grep -Fx 'Unattended-Upgrade::Automatic-Reboot-Time "04:00";' >/dev/null; then
+      echo "  note  Reboot needed. The server restarts itself at 04:00 server time."
+    else
+      echo "  note  Reboot needed. Wait for updates to finish and schedule downtime."
+    fi
+  else
+    echo "  note  No reboot needed at present."
+  fi
+}
+
 cmd_doctor() {
   need_setup
   local url domain exposed code
   domain=$(setting RIFF_DOMAIN); url="https://$domain"
   echo "Checking $url"
+  upgrade_status
 
   check "Settings file is readable only by root" test "$(stat -c '%a %u' "$ENV_FILE")" = "600 0"
   check "Riff container is locked down" contained riff
@@ -240,7 +344,20 @@ cmd_doctor() {
   check "The API refuses requests without a login" test "$code" = 401
   code=$(curl -s -m 10 -o /dev/null -w '%{http_code}' "$url/signup/start" || true)
   check "Accounts are invite-only" test "$code" = 404
-  check "Google accepts the sign-in credentials" google_client_works
+  if [ "$(setting RIFF_OWNER_SETUP)" = 1 ]; then
+    check "Owner setup is available" curl -fs -o /dev/null -m 10 "$url/setup/owner"
+    echo "  note  Teammate sign-in is off. Configure a provider before inviting anyone."
+  else
+    if [ -n "$(setting GOOGLE_CLIENT_ID)" ]; then
+      check "Google accepts the sign-in credentials" google_client_works
+    elif [ -z "$(setting GITHUB_CLIENT_ID)" ]; then
+      fail "No sign-in method configured"
+    fi
+    if [ -n "$(setting GITHUB_CLIENT_ID)" ]; then
+      check "GitHub credentials are present" test -n "$(setting GITHUB_CLIENT_SECRET)"
+      echo "  note  Verify GitHub sign-in in a browser."
+    fi
+  fi
 
   # `docker port` for Riff itself, then everything listening beyond this machine.
   check "Riff is reachable only through the web proxy" test -z "$(docker port "$(compose ps -q riff)" 2>/dev/null)"
@@ -257,9 +374,37 @@ cmd_doctor() {
   check "There is a backup from the last two days" recent_backup
 
   echo "  note  Backups are on this server's disk only. Copy $BACKUP_DIR somewhere else regularly."
-  [ -n "$(setting RESEND_API_KEY)" ] || echo "  note  Email is off: no invite or security-alert emails will be sent."
+  mail_status
   if [ "$FAILED" = 1 ]; then echo; die "some checks failed. Fix them, then run: sudo riff doctor"; fi
   echo "All checks passed."
+}
+
+mail_status() {
+  if [ -z "$(setting RESEND_API_KEY)" ]; then
+    echo "Email off. No invitations, activity notifications or security alerts by email."
+    echo "Review local security events with sudo riff audit."
+  else
+    echo "Resend configured. Delivery has not been verified."
+  fi
+}
+
+owner_link() {
+  need_setup
+  local mode=$1
+  if [ "${2:-}" = --stdin ]; then
+    compose exec -T riff node --input-type=module -e '
+      import fs from "node:fs";
+      import { issueOwnerLink } from "./dist/auth/owner-setup.js";
+      await issueOwnerLink(process.argv[1], fs.readFileSync(0, "utf8").trim());
+    ' "$mode"
+  else
+    [ -t 1 ] || die "Use an interactive SSH terminal for a private sign-in link"
+    echo "Open privately within three minutes. Anyone with this link can sign in once."
+    compose exec -T riff node --input-type=module -e '
+      import { issueOwnerLink } from "./dist/auth/owner-setup.js";
+      console.log(await issueOwnerLink(process.argv[1]));
+    ' "$mode"
+  fi
 }
 
 main() {
@@ -270,7 +415,20 @@ main() {
   case $command in
     setup | doctor | backup | restore | update) "cmd_$command" "$@" ;;
     logs) need_setup; compose logs --tail 200 "$@" ;;
-    status) need_setup; compose ps ;;
+    test-email)
+      need_setup
+      compose exec -T riff node --input-type=module -e '
+        import {Resend} from "resend";
+        const {RESEND_API_KEY:key, RIFF_ADMIN_EMAIL:to, RIFF_FROM_EMAIL:from} = process.env;
+        if (!key || !to || !from) throw Error("Configure email and sender first");
+        const result = await new Resend(key).emails.send({to,from,subject:"Riff email test",text:"Your Riff server can submit email."});
+        if (!result.data?.id || result.error) { console.error(result.error?.name || "Submission failed"); process.exit(1); }
+        console.log("Provider accepted the test. Check the admin inbox.");
+      ' ;;
+    status) need_setup; compose ps; mail_status ;;
+    audit) need_setup; compose exec -T riff tail -100 /data/tokens/audit.log ;;
+    enroll-owner) owner_link enroll "$@" ;;
+    owner-login) owner_link login "$@" ;;
     *) die "unknown command: $command (try: riff help)" ;;
   esac
 }

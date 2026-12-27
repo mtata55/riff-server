@@ -18,9 +18,7 @@ git clone https://github.com/mtata55/riff-server && cd riff-server
 node selfhost/launch.mjs
 ```
 
-It needs a DigitalOcean token and a Google OAuth client, and tells you how to get both. It sets up the droplet, firewall, HTTPS and Riff, then runs a security check. `--destroy` removes it all.
-
-**Experimental:** the launcher has passed automated tests but has not yet been proven on a real droplet.
+The experimental launcher sets up a 1 GB server with swap, a firewall, HTTPS and Riff. It asks for a DigitalOcean token and shows the live price before approval. Optionally add `--context NAME` to reuse a doctl login. Sign in as the owner through your browser and SSH. Configure Google or GitHub when inviting people, or use `--provider-first` to start with Google. Read the [first sign-in and recovery instructions](selfhost/README.md#first-sign-in). Use `--destroy` to remove the installation.
 
 See [`selfhost/README.md`](selfhost/README.md) for other servers, updates, backups and what the check covers.
 
@@ -33,14 +31,14 @@ When a user asks you to set up a Riff server on DigitalOcean:
 1. Check that Node 22+, git and ssh are installed, then clone this repo somewhere permanent: the user needs it later to resume or delete the server.
 2. Tell the user what will be created (a droplet, a firewall and an SSH key) and that DigitalOcean will charge them until it is deleted. Ask which region they want and whether they have a domain to use.
 3. Never ask for the DigitalOcean token or the Google client secret in chat, and never read, store or pass them yourself.
-4. The launcher asks for those secrets with hidden prompts, so the user must run it in their own terminal, not you. Give them one command with the full path to your clone and their choices filled in, leaving out `--domain` if they have none:
+4. Have the operator run the launcher in a private terminal. If they already use doctl, offer `--context NAME`. Give them one command with the full path to your clone and their choices filled in, leaving out `--domain` if they have none:
 
    ```bash
    cd /path/to/riff-server && node selfhost/launch.mjs --region REGION --domain DOMAIN
    ```
 
-   Help them through the token and Google steps while it runs. If it stops partway, the same command resumes.
-5. When it says the server is ready, check that `https://DOMAIN/api/health` answers, then run `npx getriff login DOMAIN`. The user signs in through the browser.
+   Owner setup opens the browser automatically. For later sign-ins the operator runs the same launcher with `--login` and the installation name. Never read or relay owner sign-in links. Use `--status` with the same name to diagnose a partial install. Resume with the original command before enrollment. After enrollment, use the signed-in browser for agent login.
+5. Check `https://DOMAIN/api/health`. If the launcher did not complete login, use `npx getriff login DOMAIN`. Select the matching host's MCP entry, confirm the signed-in address with the operator and call `list_specs`. If tools are missing, restart the coding agent and retry in the same project. Check for an existing starter before offering to create one. Get permission before importing content or inviting anyone.
 6. If a check fails, show the user the failure. Don't work around it or call the server ready.
 7. Never run `--destroy` unless the user asks for it. It deletes all messages, specs and backups on the server.
 

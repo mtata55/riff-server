@@ -1,3 +1,5 @@
+import { registerOwnerSetup } from './auth/owner-setup.js';
+import { listAvailableProviders } from './auth/federation.js';
 import 'dotenv/config';
 import express from 'express';
 import { randomUUID } from 'node:crypto';
@@ -106,10 +108,12 @@ app.use(express.static(publicDir));
 // OAuth + federation routes (Phase 1 of the auth rework — runs alongside the
 // legacy sck_ flow until Phase 2 cuts the old path over).
 registerOAuthRoutes(app);
+registerOwnerSetup(app);
 
 // Auth config endpoint (public — no auth required)
 app.get('/api/auth/config', (_req, res) => {
   res.json({
+    providers: listAvailableProviders(),
     googleClientId: process.env.GOOGLE_CLIENT_ID || null,
     allowedDomain: process.env.RIFF_ALLOWED_DOMAIN || process.env.SPEC_COLLAB_ALLOWED_DOMAIN || null,
     mediaEnabled: isR2Configured(),
