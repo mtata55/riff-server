@@ -335,13 +335,15 @@ export async function main(argv, deps = {}) {
       }
     };
     const needsToken = !context && !env.DIGITALOCEAN_TOKEN;
-    if (needsToken && !state) await offer('DigitalOcean signup', 'https://cloud.digitalocean.com/registrations/new');
-    log('DigitalOcean token → Custom Scopes. Tick create, read and delete for each of droplet, firewall, ssh_key and tag.');
-    for (const resource of ['droplet', 'firewall', 'ssh_key', 'tag']) {
-      log(`  ${resource}:create   ${resource}:read   ${resource}:delete`);
+    if (needsToken) {
+      if (!state) await offer('DigitalOcean signup', 'https://cloud.digitalocean.com/registrations/new');
+      log('DigitalOcean token → Custom Scopes. Tick create, read and delete for each of droplet, firewall, ssh_key and tag.');
+      for (const resource of ['droplet', 'firewall', 'ssh_key', 'tag']) {
+        log(`  ${resource}:create   ${resource}:read   ${resource}:delete`);
+      }
+      log('DigitalOcean adds required read scopes automatically. Scopes cannot be edited later. Create a new short-lived token if any are missing.');
+      await offer('token', 'https://cloud.digitalocean.com/account/api/tokens');
     }
-    log('DigitalOcean adds required read scopes automatically. Scopes cannot be edited later. Create a new short-lived token if any are missing.');
-    if (needsToken) await offer('token', 'https://cloud.digitalocean.com/account/api/tokens');
     const token = context ? null : env.DIGITALOCEAN_TOKEN || await required('DigitalOcean token (hidden)', { secret: true });
     const cloud = context ? doctlCloud(context, deps.exec) : digitalOcean(token, fetchFn);
 

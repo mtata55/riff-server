@@ -13,14 +13,15 @@ it('installs prerequisites and swap up front and schedules a server-side fallbac
   expect(yaml).toContain('systemctl enable --now riff-initial-upgrade.timer');
   expect(yaml).toContain('NEEDRESTART_SUSPEND=1');
   expect(yaml).toContain('"live-restore":true');
-  expect(yaml).toContain('Automatic-Reboot "false"');
-  expect(yaml).toContain('if [ -f /var/lib/riff-initial-upgrade.done ]; then rm -f /etc/apt/apt.conf.d/53riff-first-boot');
+  expect(yaml).toContain('Automatic-Reboot "true"');
+  expect(yaml).toContain('Automatic-Reboot-Time "04:00"');
+  expect(yaml).not.toMatch(/bootcmd:|53riff-first-boot|Automatic-Reboot "false"/);
   expect(yaml).toContain('DPkg::Lock::Timeout=-1');
 });
 
-it('retries an archive lock and marks completion only after a successful upgrade', () => {
-  const script = yaml.split('      #!/bin/sh\n')[1].split('\nruncmd:')[0];
-  const run = (message:string) => spawnSync('bash',['-c',`
+const script = yaml.split('      #!/bin/sh\n')[1].split('\nruncmd:')[0];
+function run(message:string, now?:number, timerExit = 0) {
+  return spawnSync('bash',['-c',`
     attempts=0
     apt-get() {
       attempts=$((attempts+1))
@@ -29,21 +30,57 @@ it('retries an archive lock and marks completion only after a successful upgrade
     }
     touch() { echo "$1"; }
     sleep() { :; }
-    ${script}
+    date() {
+      case "$*" in
+        +%F) echo 2030-12-31 ;;
+        +%s) echo ${now ?? 0} ;;
+        "-d 2030-12-31 04:00 +%s") echo 14400 ;;
+        "-d 2030-12-31 + 1 day +%F") echo 2031-01-01 ;;
+        *) exit 2 ;;
+      esac
+    }
+    systemd-run() { echo "$@"; return ${timerExit}; }
+    ${script.replace('/var/run/reboot-required', now === undefined ? '/dev/null' : '/bin/sh')}
   `],{env:{...process.env,errorMessage:message},encoding:'utf8',timeout:2000});
+}
+
+it('retries an archive lock and marks completion only after a successful upgrade', () => {
   const ok = run('Could not get lock /var/cache/apt/archives/lock');
   expect(ok.status).toBe(0);
+  expect(ok.stdout).not.toContain('reboot');
   expect(ok.stdout).toMatch(/dist-upgrade\n\/var\/lib\/riff-initial-upgrade.done/);
   const failed = run('Disk full');
   expect(failed.status).toBe(1);
   expect(failed.stdout).toBe('');
 });
 
+it.each([
+  [14400 - 901, '2030-12-31'],
+  [14400 - 900, '2031-01-01'],
+  [14400, '2031-01-01'],
+  [14400 + 1, '2031-01-01'],
+] as const)('schedules only a deferred reboot at second %i of the day', (now, day) => {
+  const result = run('Could not get lock', now);
+  expect(result.status).toBe(0);
+  expect(result.stdout).toContain('--on-calendar=' + day + ' 04:00:00');
+  expect(result.stdout).toContain('if [ -f /var/run/reboot-required ]; then exec /usr/bin/systemctl reboot; fi');
+});
+
+it('reports scheduling failure instead of marking the upgrade complete', () => {
+  const result = run('Could not get lock', 0, 1);
+  expect(result.status).toBe(1);
+  expect(result.stdout).not.toContain('riff-initial-upgrade.done');
+});
+
 it('reports pending, failed and finished upgrades separately from reboot needs', () => {
   const fn = read('riff').split('upgrade_status() {')[1].split('\n}')[0];
-  const doctor = (finished:boolean, failed:boolean, reboot:boolean) => execFileSync('bash',['-c',`
+  const doctor = (finished:boolean, failed:boolean, reboot:boolean, automatic = true) => execFileSync('bash',['-c',`
     pass() { echo "$*"; }
     fail() { echo "$*"; }
+    apt-config() {
+      echo 'Unattended-Upgrade::Automatic-Reboot "${automatic}";'
+      echo 'Unattended-Upgrade::Automatic-Reboot-Time "04:00";'
+    }
     systemctl() { return ${failed ? 0 : 1}; }
     ${fn.replace('/etc/systemd/system/riff-initial-upgrade.service','/bin/sh')
       .replace('/var/lib/riff-initial-upgrade.done',finished ? '/bin/sh' : '/dev/null')
@@ -51,5 +88,6 @@ it('reports pending, failed and finished upgrades separately from reboot needs',
   `],{encoding:'utf8'});
   expect(doctor(false,false,false)).toMatch(/pending.*No reboot needed/s);
   expect(doctor(false,true,false)).toContain('upgrade failed');
-  expect(doctor(true,false,true)).toMatch(/finished.*Reboot needed/s);
+  expect(doctor(true,false,true)).toMatch(/finished.*Reboot needed.*04:00 server time/s);
+  expect(doctor(true,false,true,false)).not.toContain('04:00');
 });

@@ -10,9 +10,6 @@ package_update: true
 package_upgrade: false
 packages: [docker.io, docker-buildx, docker-compose-v2, git, curl, openssl, ufw, unattended-upgrades]
 ssh_pwauth: false
-# Keep the usual nightly reboot policy after the first post-upgrade reboot.
-bootcmd:
-  - if [ -f /var/lib/riff-initial-upgrade.done ]; then rm -f /etc/apt/apt.conf.d/53riff-first-boot; fi
 write_files:
   - path: /etc/apt/apt.conf.d/52riff
     content: |
@@ -20,9 +17,6 @@ write_files:
       APT::Periodic::Unattended-Upgrade "1";
       Unattended-Upgrade::Automatic-Reboot "true";
       Unattended-Upgrade::Automatic-Reboot-Time "04:00";
-  - path: /etc/apt/apt.conf.d/53riff-first-boot
-    content: |
-      Unattended-Upgrade::Automatic-Reboot "false";
   - path: /etc/docker/daemon.json
     content: |
       {"live-restore":true}
@@ -61,6 +55,18 @@ write_files:
         sleep 10
       done
       cat "$errors" >&2
+      # The next unattended-upgrades run might be after 04:00. A transient
+      # timer disappears on reboot and checks the marker again before acting.
+      if [ -f /var/run/reboot-required ]; then
+        day=$(date +%F)
+        # Leave at least 15 minutes for onboarding, even just before 04:00.
+        if [ "$(date -d "$day 04:00" +%s)" -le "$(( $(date +%s) + 900 ))" ]; then
+          day=$(date -d "$day + 1 day" +%F)
+        fi
+        systemd-run --unit=riff-initial-reboot --on-calendar="$day 04:00:00" \
+          --timer-property=AccuracySec=1s \
+          /bin/sh -c 'if [ -f /var/run/reboot-required ]; then exec /usr/bin/systemctl reboot; fi'
+      fi
       touch /var/lib/riff-initial-upgrade.done
 runcmd:
   - |

@@ -221,7 +221,27 @@ it('uses a named cloud context and obtains pricing without requesting a token', 
   };
   const result = await launch(fakeCloud(), ['--context','demo'], ['no'], {deps:{env:{},exec}});
   expect(result.out).toContain('USD 12/month');
+  expect(result.out).not.toMatch(/Custom Scopes|ssh_key:create|Scopes cannot/);
   expect(calls).toContainEqual(['--context','demo','--output','json','compute','size','list']);
+});
+
+it('omits scope instructions for an environment token and a saved doctl context', async () => {
+  const cloud = fakeCloud();
+  const first = await launch(cloud, [], ['y',google[0],google[0],'n']);
+  expect(first.code).toBe(0);
+  expect(first.out).not.toMatch(/Custom Scopes|ssh_key:create|Scopes cannot/);
+
+  const file = path.join(home,'.riff-selfhost/riff/state.json');
+  const state = JSON.parse(fs.readFileSync(file,'utf8'));
+  fs.writeFileSync(file,JSON.stringify({...state,context:'demo'}));
+  const exec = async (_cmd:string, args:string[]) => {
+    if (args[5] === 'firewall') throw new Error('403 Forbidden');
+    return {stdout:'[]'};
+  };
+  const resumed = await launch(cloud, [], [], {deps:{env:{},exec}});
+  expect(resumed.code).toBe(1);
+  expect(resumed.out).toContain('firewall:read');
+  expect(resumed.out).not.toMatch(/Custom Scopes|ssh_key:create|Scopes cannot/);
 });
 
 it('reads the starter spec back and never overwrites it on repeat', async () => {

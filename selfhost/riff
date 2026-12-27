@@ -311,7 +311,12 @@ upgrade_status() {
     fi
   fi
   if [ -f /var/run/reboot-required ]; then
-    echo "  note  Reboot needed. Wait for updates to finish and schedule downtime."
+    if apt-config dump | grep -Fx 'Unattended-Upgrade::Automatic-Reboot "true";' >/dev/null &&
+       apt-config dump | grep -Fx 'Unattended-Upgrade::Automatic-Reboot-Time "04:00";' >/dev/null; then
+      echo "  note  Reboot needed. The server restarts itself at 04:00 server time."
+    else
+      echo "  note  Reboot needed. Wait for updates to finish and schedule downtime."
+    fi
   else
     echo "  note  No reboot needed at present."
   fi
