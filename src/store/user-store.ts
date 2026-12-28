@@ -35,6 +35,14 @@ export interface LinkedProvider {
 }
 
 export interface User {
+  vouchedByOwner?: boolean;
+  emailVerified?: boolean;
+  allowLink?: string;
+  disabledAt?: string;
+  authVersion?: number;
+  resetAt?: number;
+  recovery?: {hash:string; expires:number};
+  passkeys?: {id:string;publicKey:string;counter:number}[];
   userId: string;
   email: string; // canonical, lowercased
   displayName: string;
@@ -69,7 +77,9 @@ async function readFile(): Promise<UserStoreFile> {
 
 async function writeFile(file: UserStoreFile): Promise<void> {
   await fs.mkdir(getUsersDir(), { recursive: true });
-  await fs.writeFile(getUsersFilePath(), JSON.stringify(file, null, 2));
+  const tmp = getUsersFilePath() + '.' + randomUUID();
+  await fs.writeFile(tmp, JSON.stringify(file, null, 2), {mode:0o600});
+  await fs.rename(tmp, getUsersFilePath());
 }
 
 function canon(email: string): string {
@@ -84,7 +94,7 @@ export async function findUserByEmail(email: string): Promise<User | null> {
 
 export async function findUserById(userId: string): Promise<User | null> {
   const file = await readFile();
-  return file.users.find(u => u.userId === userId) ?? null;
+  return file.users.find(u => u.userId === userId && !u.disabledAt) ?? null;
 }
 
 export async function findUserByProvider(type: ProviderType, sub: string): Promise<User | null> {
@@ -92,7 +102,21 @@ export async function findUserByProvider(type: ProviderType, sub: string): Promi
   return file.users.find(u => u.providers.some(p => p.type === type && p.sub === sub)) ?? null;
 }
 
+export async function updateAccounts<T>(change:(users:User[]) => T):Promise<T> {
+  return withSpecLock(getUsersDir(), async () => {
+    const file = await readFile();
+    const result = change(file.users);
+    await writeFile(file);
+    return result;
+  });
+}
+
+export async function findCredentialOwner(id:string) {
+  return (await readFile()).users.find(u => u.passkeys?.some(k => k.id === id));
+}
+
 export interface CreateUserInput {
+  vouchedByOwner?: boolean;
   email: string;
   displayName: string;
   provider?: { type: ProviderType; sub: string };
@@ -115,6 +139,7 @@ export async function createUser(input: CreateUserInput): Promise<User> {
         ? [{ type: input.provider.type, sub: input.provider.sub, linkedAt: new Date().toISOString() }]
         : [],
       createdAt: new Date().toISOString(),
+      ...(input.vouchedByOwner ? {vouchedByOwner:true,emailVerified:false} : {}),
       ...(input.stub ? { stub: true } : {}),
     };
     file.users.push(user);
@@ -134,6 +159,7 @@ export async function linkProvider(userId: string, provider: { type: ProviderTyp
     const file = await readFile();
     const user = file.users.find(u => u.userId === userId);
     if (!user) throw new Error(`User ${userId} not found`);
+    if (user.disabledAt) throw Error('Account disabled');
     const existing = user.providers.find(p => p.type === provider.type);
     if (existing) {
       if (existing.sub !== provider.sub) {
@@ -142,6 +168,10 @@ export async function linkProvider(userId: string, provider: { type: ProviderTyp
         );
       }
       return user;
+    }
+    if (user.vouchedByOwner) {
+      if (user.allowLink !== provider.type + ':' + user.email) throw Error('SSH approval required');
+      delete user.allowLink;
     }
     user.providers.push({ type: provider.type, sub: provider.sub, linkedAt: new Date().toISOString() });
     if (user.stub) delete user.stub; // first real federation removes the stub flag

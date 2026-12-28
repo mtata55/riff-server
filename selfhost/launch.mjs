@@ -324,7 +324,7 @@ export async function main(argv, deps = {}) {
       const estimate = opt.size === 's-1vcpu-2gb' ? 'The selected 2 GB server costs approximately USD 12/month'
         : 'The default 1 GB server costs approximately USD 6/month';
       log(`You need a DigitalOcean account with a payment method. ${estimate} until you delete it, before taxes and extras.`);
-      log('We will check the live price for ' + opt.size + ' before you approve. You only need Google or GitHub to invite people.');
+      log('We will check the live price for ' + opt.size + ' before you approve. Invite teammates with private spec links and passkeys. Google and GitHub are optional.');
     }
     const offer = async (label, url) => {
       log(url);

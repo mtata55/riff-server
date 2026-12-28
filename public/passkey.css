@@ -1,0 +1,25 @@
+body {
+  margin: 12vh auto;
+  max-width: 32rem;
+  padding: 0 1.25rem;
+  font: 1rem/1.55 system-ui, sans-serif;
+  color: #242424;
+  overflow-wrap: anywhere;
+}
+h1 { font: 600 2rem/1.2 Georgia, serif; }
+button, a {
+  display: block;
+  margin: 1rem 0;
+  color: inherit;
+  font: inherit;
+}
+button {
+  cursor: pointer;
+  padding: .7rem 1rem;
+  background: #222;
+  color: white;
+  border: none;
+  border-radius: .5rem;
+  width: 100%;
+}
+button:disabled { opacity: .55; cursor: wait; }

@@ -326,8 +326,10 @@ router.post('/specs/:specId/invite-link', requireScope(SCOPES.SPECS_WRITE), requ
     await inviteStore.revokeSpecInvite(specId, email);
     res.json({revoked:true}); return;
   }
-  const invite = await inviteStore.createInvite(email, req.user!.email, getParticipantName(req), null, specId);
-  res.set('Cache-Control','no-store').json({path:'/invite/' + invite.token, expiresAt:invite.expiresAt});
+  const link = await specLifecycle.signInLink(meta,email,getParticipantName(req),req.user!.email);
+  if (!link.inviteUrl) { res.sendStatus(403); return; }
+  const url = new URL(link.inviteUrl);
+  res.set('Cache-Control','no-store').json({path:url.pathname + url.hash, expiresAt:link.expiresAt});
 });
 
 router.post('/specs/:specId/invite', requireScope(SCOPES.SPECS_WRITE), requireSpecCreator, async (req: Request, res: Response) => {
@@ -341,7 +343,7 @@ router.post('/specs/:specId/invite', requireScope(SCOPES.SPECS_WRITE), requireSp
         invitedBy: getParticipantName(req),
         participants: body.participants,
       });
-      const result = await specLifecycle.inviteParticipants(params);
+      const result = await specLifecycle.inviteParticipants({...params,actor:req.user!.email});
       res.set('Cache-Control', 'no-store').json(result);
     } else {
       const params = inviteParticipantSchema.parse({
@@ -350,7 +352,7 @@ router.post('/specs/:specId/invite', requireScope(SCOPES.SPECS_WRITE), requireSp
         participantName: String(body.participantName || ''),
         email: String(body.email || ''),
       });
-      const result = await specLifecycle.inviteParticipant(params);
+      const result = await specLifecycle.inviteParticipant({...params,actor:req.user!.email});
       res.set('Cache-Control', 'no-store').json(result);
     }
   } catch (err: unknown) {

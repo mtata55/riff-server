@@ -1,3 +1,5 @@
+import { registerPasskeys } from './auth/passkey.js';
+import { enabled as passkeysEnabled } from './auth/account-access.js';
 import { registerOwnerSetup } from './auth/owner-setup.js';
 import { listAvailableProviders } from './auth/federation.js';
 import 'dotenv/config';
@@ -42,6 +44,11 @@ const app = express();
 app.set('trust proxy', process.env.RIFF_TRUST_PROXY || 'loopback');
 app.use(express.json({ limit: '5mb' }));
 app.use(express.urlencoded({ extended: false }));
+
+// Never let the default error logger include malformed link or credential bodies.
+app.use('/access', ((_err, _req, res, _next) => {
+  res.sendStatus(400);
+}) satisfies express.ErrorRequestHandler);
 
 // Path-traversal guard (security audit finding #2). The actual exploit the auditor
 // demonstrated was `GET /api/specs/..%2f..%2fapp.js` — at a glance this looks
@@ -109,11 +116,13 @@ app.use(express.static(publicDir));
 // legacy sck_ flow until Phase 2 cuts the old path over).
 registerOAuthRoutes(app);
 registerOwnerSetup(app);
+registerPasskeys(app);
 
 // Auth config endpoint (public — no auth required)
 app.get('/api/auth/config', (_req, res) => {
   res.json({
     providers: listAvailableProviders(),
+    ...(passkeysEnabled() && {passkeys:true}),
     googleClientId: process.env.GOOGLE_CLIENT_ID || null,
     allowedDomain: process.env.RIFF_ALLOWED_DOMAIN || process.env.SPEC_COLLAB_ALLOWED_DOMAIN || null,
     mediaEnabled: isR2Configured(),
@@ -194,6 +203,17 @@ async function extractSseUser(req: express.Request): Promise<{ name: string; ema
   return null;
 }
 
+// SSH administration runs in a separate process. Recheck long-lived streams
+// so revoking a browser session or agent device also closes open connections.
+function monitorStream(req:express.Request, res:express.Response, authenticate:typeof extractSseUser) {
+  if (!passkeysEnabled()) return;
+  const timer = setInterval(async () => {
+    if (!await authenticate(req).catch(() => null)) res.end();
+  }, 5000);
+  timer.unref();
+  res.once('close',()=>clearInterval(timer));
+}
+
 // DM SSE endpoint — metadata only (no message bodies)
 // Must be registered BEFORE /events/:specId to avoid shadowing
 app.get('/events/dm/:email', async (req, res) => {
@@ -210,6 +230,7 @@ app.get('/events/dm/:email', async (req, res) => {
     return;
   }
 
+  monitorStream(req,res,extractSseUser);
   eventBus.subscribe(`dm:${email.toLowerCase()}`, res);
 });
 
@@ -230,6 +251,7 @@ app.get('/events/group/:groupId', async (req, res) => {
     return;
   }
 
+  monitorStream(req,res,extractSseUser);
   eventBus.subscribe(`group:${groupId}`, res);
 });
 
@@ -241,6 +263,7 @@ app.get('/events/:specId', async (req, res) => {
     return;
   }
   const specId = req.params.specId;
+  monitorStream(req,res,extractSseUser);
   eventBus.subscribe(specId, res);
 });
 
@@ -384,6 +407,7 @@ app.get('/mcp', async (req, res) => {
   }
 
   const transport = transports.get(sessionId)!;
+  monitorStream(req,res,extractBearerUser);
   await transport.handleRequest(req, res);
 });
 

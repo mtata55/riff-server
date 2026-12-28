@@ -237,12 +237,12 @@ export async function tokenForDeviceCode(input: {
     return { ok: false, status: 500, body: { error: 'invalid_grant', error_description: 'Authorized but no userId' } };
   }
   const user = await findUserById(entry.userId);
-  if (!user) {
+  if (!user || (user.resetAt && entry.createdAt <= user.resetAt)) {
     return { ok: false, status: 500, body: { error: 'invalid_grant', error_description: 'User not found' } };
   }
 
   // Mint the device record + tokens.
-  const issued = await issueDevice({ userId: user.userId, scopes: entry.scopes, label: input.label });
+  const issued = await issueDevice({ userId: user.userId, authVersion:user.authVersion, scopes: entry.scopes, label: input.label });
   const accessToken = await signAccessToken({
     sub: user.userId,
     email: user.email,
@@ -305,7 +305,7 @@ export async function tokenForRefreshToken(input: {
     return { ok: false, status: 400, body: { error: 'invalid_grant', error_description: outcome.reason } };
   }
   const user = await findUserById(outcome.device.userId);
-  if (!user) {
+  if (!user || user.authVersion !== outcome.device.authVersion) {
     return { ok: false, status: 500, body: { error: 'invalid_grant', error_description: 'User not found' } };
   }
   const accessToken = await signAccessToken({
@@ -352,7 +352,7 @@ export async function issueDeviceForBrowserSession(input: {
   const user = await findUserById(input.userId);
   if (!user) throw new Error(`User not found: ${input.userId}`);
   const scopes = input.scopes && input.scopes.length > 0 ? parseScopes(input.scopes) : DEFAULT_CLI_SCOPES;
-  const issued = await issueDevice({ userId: user.userId, scopes, label: input.label });
+  const issued = await issueDevice({ userId: user.userId, authVersion:user.authVersion, scopes, label: input.label });
   const accessToken = await signAccessToken({
     sub: user.userId,
     email: user.email,
@@ -510,12 +510,13 @@ export async function exchangeAuthCode(input: {
   }
 
   const user = await findUserById(entry.userId);
-  if (!user) {
+  if (!user || (user.resetAt && entry.createdAt <= user.resetAt)) {
     return { ok: false, status: 500, body: { error: 'invalid_grant', error_description: 'User not found' } };
   }
 
   const issued = await issueDevice({
     userId: user.userId,
+    authVersion:user.authVersion,
     scopes: entry.scopes,
     label: entry.deviceLabel,
   });

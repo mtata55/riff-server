@@ -209,6 +209,17 @@ function Toasts({ toasts }) {
   `;
 }
 
+async function usePasskey(mode) {
+  try {
+    const {passkey} = await import('/passkey.js');
+    await passkey(mode);
+    if (mode === 'login') location.reload();
+    else alert('Passkey saved.');
+  } catch {
+    alert('Passkey unavailable or cancelled. Try again in a current browser or ask the owner for a new link.');
+  }
+}
+
 // Sign-In Screen
 function SignInScreen({ onSignIn }) {
   const [loading, setLoading] = useState(true);
@@ -222,9 +233,10 @@ function SignInScreen({ onSignIn }) {
   const providers = _authConfig?.providers || [];
   return html`<div class="join-screen">
     <h2>Riff</h2>
+    ${_authConfig?.passkeys && html`<button class="btn-primary" onClick=${()=>usePasskey('login')}>Sign in with passkey</button>`}
     ${providers.includes('google') && html`<a class="btn-primary" href="/oauth/google/start">Sign in with Google</a>`}
     ${providers.includes('github') && html`<a class="btn-primary" href="/oauth/github/start">Sign in with GitHub</a>`}
-    ${!providers.length && html`<p>Sign-in is not configured. Ask the server owner for access. Owners can reopen a session with the launcher’s --login option or run sudo riff owner-login over SSH.</p>`}
+    ${!_authConfig?.passkeys && !providers.length && html`<p>Sign-in is not configured. Ask the server owner for access. Owners can reopen a session with the launcher’s --login option or run sudo riff owner-login over SSH.</p>`}
     ${_authConfig?.allowedDomain && html`<p>Use your @${_authConfig.allowedDomain} account.</p>`}
   </div>`;
 }
@@ -770,7 +782,8 @@ function SpecList({ participantName, user, onSelect, onSignOut, embedded }) {
             ${user.email && html`<${DmBadge} user=${user} />`}
             ${user.email && html`<a class="dm-badge" href="#/groups" onClick=${e => { e.preventDefault(); window.location.hash = '/groups'; }}>Groups</a>`}
 
-            <button class="btn-secondary btn-small" onClick=${onSignOut}>Sign out</button>
+              ${_authConfig?.passkeys && html`<button class="btn-secondary btn-small" onClick=${()=>usePasskey('register')}>Add a passkey</button>`}
+          <button class="btn-secondary btn-small" onClick=${onSignOut}>Sign out</button>
           </div>
         </div>
       `}
@@ -848,10 +861,10 @@ function SpecInvites({ specId, participants }) {
   }
   return html`<details>
     <summary>Share a sign-in link</summary>
-    <p>Links expire after 48 hours. Share privately. Only the matching verified account can sign in. Revoking a link keeps spec access.</p>
-    ${!_authConfig?.providers?.length && html`<p>Configure Google or GitHub before inviting teammates.</p>`}
+    <p>Links expire after 48 hours. Share privately. ${_authConfig?.passkeys ? 'Anyone holding an owner invitation can claim a new account. Existing users must sign in first.' : 'Only the matching verified account can sign in.'} Revoking a link keeps spec access.</p>
+    ${!_authConfig?.passkeys && !_authConfig?.providers?.length && html`<p>Configure Google or GitHub before inviting teammates.</p>`}
     ${participants.filter(p => p.email).map(p => html`<div>
-      ${p.name} <button disabled=${!_authConfig?.providers?.length} onClick=${() => manage(p.email,false)}>Copy link</button>
+      ${p.name} <button disabled=${!_authConfig?.passkeys && !_authConfig?.providers?.length} onClick=${() => manage(p.email,false)}>Copy link</button>
       <button onClick=${() => manage(p.email,true)}>Revoke link</button>
     </div>`)}
     <p role="status">${notice}</p>
@@ -1794,7 +1807,7 @@ function CoworkConnectCard() {
       <ol style="margin: 6px 0 10px; padding-left: 20px; color: #555; font-size: 13px; line-height: 1.6;">
         <li>In Cowork: <strong>Settings → Connectors → Add custom connector</strong></li>
         <li>Paste the URL below</li>
-        <li>Sign in with Google or GitHub, click <strong>Allow</strong></li>
+        <li>Sign in${_authConfig?.passkeys ? '' : ' with Google or GitHub'}, click <strong>Allow</strong></li>
       </ol>
       <div style="display: flex; gap: 8px; align-items: center; background: #fff; border: 1px solid #d0d7e2; border-radius: 6px; padding: 8px 10px;">
         <code style="flex: 1; color: #222; font-family: monospace; font-size: 13px; overflow-x: auto; white-space: nowrap;">${mcpUrl}</code>
@@ -1823,6 +1836,7 @@ function DecisionFeed({ user, onSelectSpec, onSignOut }) {
           <span class="user-info">${user.name}</span>
           <button class="btn-icon" onClick=${() => setPrefsOpen(true)} title="Notification preferences">⚙</button>
           <button class="btn-secondary btn-small" onClick=${() => { window.location.hash = '/devices'; }}>Devices</button>
+            ${_authConfig?.passkeys && html`<button class="btn-secondary btn-small" onClick=${()=>usePasskey('register')}>Add a passkey</button>`}
           <button class="btn-secondary btn-small" onClick=${onSignOut}>Sign out</button>
         </div>
       </div>

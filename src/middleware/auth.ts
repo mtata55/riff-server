@@ -157,11 +157,12 @@ export async function authenticateToken(token: string): Promise<AuthUser | null>
 
   // Per-request device-active check. Closes the gap between revocation and
   // natural JWT expiry. Recommendation locked in 2026-04-09.
-  const active = await isDeviceActive(claims.deviceId);
+  const dbUser = await findUserById(claims.sub);
+  const active = await isDeviceActive(claims.deviceId,dbUser?.authVersion);
   if (!active) return null;
 
   // Fetch real display name from user store instead of deriving from email.
-  const dbUser = await findUserById(claims.sub);
+  if (!dbUser && process.env.RIFF_INVITE_PASSKEYS === '1') return null;
   const displayName = dbUser?.displayName || claims.email.split('@')[0];
 
   return {

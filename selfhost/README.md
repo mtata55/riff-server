@@ -14,7 +14,7 @@ node selfhost/launch.mjs
 
 The launcher offers to open signup and token creation. Choose **Custom Scopes** and tick **create, read and delete** for each of `droplet`, `firewall`, `ssh_key` and `tag`. DigitalOcean adds required reads automatically. Scopes are fixed when you create the token. Use a short expiry. The launcher checks read access before creation. It cannot verify creation or deletion in advance. It never saves your token. If you already use doctl, `--context NAME` is an optional shortcut.
 
-The launcher creates the server, firewall and SSH key, installs Riff, then checks it from inside and outside. Owner sign-in works over SSH by default. `--owner` remains an alias. Configure Google or GitHub when you want to invite people. To set up Google from the start, use `--provider-first`. The Google secret travels over SSH. While a Google project is in testing, add yourself as a test user.
+The launcher creates the server, firewall and SSH key, installs Riff, then checks it from inside and outside. Owner sign-in works over SSH by default. `--owner` remains an alias. Invite people with private links and passkeys. Google and GitHub are optional. To set up Google from the start, use `--provider-first`. The Google secret travels over SSH. While a Google project is in testing, add yourself as a test user.
 
 - Use `--domain NAME` for a permanent address. Otherwise you get a free `sslip.io` address. Changing it requires agents to reconnect.
 - Keep `~/.riff-selfhost/riff/` private. It holds your only SSH key. The first connection trusts the server key on sight.
@@ -42,9 +42,15 @@ Alternatively, in a private interactive SSH session on the server, run `sudo rif
 
 ### Inviting someone
 
-Run `sudo riff setup github` or `sudo riff setup google` over SSH. Keep the original owner address. Confirm the provider and address only if you control that account. Register the callback the installer prints. GitHub uses an OAuth app and a verified primary email. Plain `sudo riff setup` remembers the selected method and detects older GitHub-only configurations.
+New installations enable `RIFF_INVITE_PASSKEYS=1` through `sudo riff setup`. Rerun setup on an upgraded installation to enable it. Use a stable HTTPS hostname. Passkeys are tied to it.
 
-Ask your agent to add each participant by their verified primary address. The creator receives a private `inviteUrl` and `expiresAt` for each person. If `signInConfigured` is false, configure a provider before sharing. You can also open the spec as creator and choose **Share a sign-in link**. Each link works once for up to 48 hours. **Revoke link** disables that link. Existing spec membership remains in place.
+As the owner, ask your agent to invite each teammate to your spec and return the private `inviteUrl`. You can also use **Share a sign-in link** in the spec. Deliver the link privately to the right person. **Anyone holding it can claim the new account and its email-based access.** You are vouching for that address. Riff does not verify the mailbox. Only owners can invite new accounts. Other spec creators can invite existing users.
+
+Links work once for 48 hours. The recipient checks the inviter, spec and address, clicks **Join**, saves a passkey in a current browser and opens the spec. Run `npx getriff login DOMAIN` with that same browser. Returning users sign in first and click **Join** to accept. Any signed-in user, including the owner, can choose **Add a passkey**. **Revoke link** leaves existing membership intact.
+
+From a private SSH terminal, use `sudo riff recover-user EMAIL` for a locked-out teammate. Redeeming the 15-minute link signs out old sessions and agents and clears old passkeys. Use `sudo riff remove-user EMAIL` to permanently disable access and invalidate unused links while keeping history. For owner recovery use `sudo riff owner-login`.
+
+To add SSO, run `sudo riff setup github` or `sudo riff setup google`. Keep the owner address and register the callback shown. For each owner-vouched teammate, check the provider identity before running `sudo riff approve-link github EMAIL` or `sudo riff approve-link google EMAIL`. Approval permits the next matching provider sign-in to link that identity.
 
 **Email.** New launcher installs skip Resend. No invitation, activity or security emails go out. Use `sudo riff audit` for recent local security events. To enable email, rerun the provider setup with your own Resend key and sender. Run `sudo riff test-email` to submit one message to the admin address and confirm receipt.
 

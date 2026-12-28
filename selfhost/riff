@@ -6,6 +6,7 @@
 #   riff restore FILE     replace all data with a backup
 #   riff update [REF]     back up, move to REF (default origin/main), roll back on failure
 #   riff logs | status | audit | test-email | owner-login | enroll-owner
+#   riff recover-user EMAIL | remove-user EMAIL | approve-link PROVIDER EMAIL
 set -euo pipefail
 umask 077
 
@@ -122,7 +123,7 @@ EOF
   fi
   ask allowed "Only allow one email domain, e.g. example.com (Enter for none)" "$(setting RIFF_ALLOWED_DOMAIN)" optional
   allowed=${allowed,,}
-  if [ "$owner" = 1 ] && [ -n "$allowed" ]; then die "Configure teammate sign-in before enabling a domain"; fi
+  if [ "$owner" = 1 ] && [ -n "$allowed" ]; then die "Leave the domain filter empty in owner setup"; fi
   if [ -n "$allowed" ] && [ "${email##*@}" != "$allowed" ]; then die "$email is outside $allowed, so you could not sign in"; fi
   ask resend "Resend API key, for invite and security emails (hidden, Enter to skip)" "$(setting RESEND_API_KEY)" secret_optional
   from=$(setting RIFF_FROM_EMAIL)
@@ -148,6 +149,7 @@ RIFF_JWT_PRIVATE_KEY='$priv'
 RIFF_JWT_PUBLIC_KEY='$pub'
 RIFF_ADMIN_EMAIL='$email'
 RIFF_SELF_SIGNUP='false'
+RIFF_INVITE_PASSKEYS='1'
 RIFF_SETUP_MODE='$mode'
 RIFF_OWNER_SETUP='$owner'
 RIFF_OWNER_LINK='$link'
@@ -346,7 +348,9 @@ cmd_doctor() {
   check "Accounts are invite-only" test "$code" = 404
   if [ "$(setting RIFF_OWNER_SETUP)" = 1 ]; then
     check "Owner setup is available" curl -fs -o /dev/null -m 10 "$url/setup/owner"
-    echo "  note  Teammate sign-in is off. Configure a provider before inviting anyone."
+    if [ "$(setting RIFF_INVITE_PASSKEYS)" != 1 ]; then
+      echo "  note  Run sudo riff setup to enable passkey invitations."
+    fi
   else
     if [ -n "$(setting GOOGLE_CLIENT_ID)" ]; then
       check "Google accepts the sign-in credentials" google_client_works
@@ -357,6 +361,10 @@ cmd_doctor() {
       check "GitHub credentials are present" test -n "$(setting GITHUB_CLIENT_SECRET)"
       echo "  note  Verify GitHub sign-in in a browser."
     fi
+  fi
+
+  if [ "$(setting RIFF_INVITE_PASSKEYS)" = 1 ]; then
+    check "Private spec invites and passkeys enabled" bash -c 'curl -fsS -m 10 "$1/api/auth/config" | grep -Fq "\"passkeys\":true"' _ "$url"
   fi
 
   # `docker port` for Riff itself, then everything listening beyond this machine.
@@ -407,13 +415,41 @@ owner_link() {
   fi
 }
 
+manage_user() {
+  need_setup
+  [ -t 0 ] && [ -t 1 ] || die "Use a private interactive SSH terminal"
+  local action=$1 email=${2:-} provider="" expected confirmed
+  if [ "$action" = approve-link ]; then
+    provider=$email
+    email=${3:-}
+    [[ "$provider" = google || "$provider" = github ]] || die "Choose google or github"
+  fi
+  [[ "$email" =~ ^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$ ]] || die "Provide the account email"
+  email=${email,,}
+  if [ "$action" = recover-user ]; then
+    echo "Share privately. This link works once for 15 minutes and resets devices and passkeys when used."
+  else
+    expected=${provider:-$action}:$email
+    if [ "$action" = approve-link ]; then echo "Confirm you trust this provider account to sign in as this teammate."
+    else echo "This permanently disables access and revokes devices, passkeys and unused links."
+    fi
+    read -rp "Type $expected to confirm: " confirmed || die "approval required"
+    [ "$confirmed" = "$expected" ] || die "approval did not match"
+  fi
+  compose exec -T riff node --input-type=module -e '
+    import { manageAccount } from "./dist/auth/account-access.js";
+    console.log(await manageAccount(...process.argv.slice(1)));
+  ' -- "$action" "$email" "$provider"
+}
+
 main() {
   local command=${1:-help}; shift || true
-  if [ "$command" = help ]; then sed -n '2,8p' "$HERE/riff" | sed 's/^# \{0,1\}//'; return; fi
+  if [ "$command" = help ]; then sed -n '2,9p' "$HERE/riff" | sed 's/^# \{0,1\}//'; return; fi
   [ "$(uname)" = Linux ] || die "this runs on Linux servers"
   [ "$(id -u)" = 0 ] || die "run it with sudo"
   case $command in
     setup | doctor | backup | restore | update) "cmd_$command" "$@" ;;
+    recover-user | remove-user | approve-link) manage_user "$command" "$@" ;;
     logs) need_setup; compose logs --tail 200 "$@" ;;
     test-email)
       need_setup
