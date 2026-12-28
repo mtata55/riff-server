@@ -53,6 +53,7 @@ const MAX_PREVIOUS_HASHES = 50;
 export const REPLAY_GRACE_MS = 30_000;
 
 export interface DeviceRecord {
+  authVersion?: number;
   deviceId: string;
   userId: string;
   /** sha256(refreshToken) hex. Plaintext is never stored. */
@@ -117,6 +118,7 @@ export interface IssueResult {
  * loopback flow.
  */
 export async function issueDevice(input: {
+  authVersion?: number;
   userId: string;
   scopes: Scope[];
   label?: string;
@@ -128,6 +130,7 @@ export async function issueDevice(input: {
     const device: DeviceRecord = {
       deviceId: `dev_${randomUUID()}`,
       userId: input.userId,
+      authVersion: input.authVersion,
       refreshTokenHash: hashRefreshToken(refreshToken),
       scopes: input.scopes,
       createdAt: now.toISOString(),
@@ -260,10 +263,10 @@ export async function listUserDevices(userId: string): Promise<DeviceRecord[]> {
  * stays usable for up to 15 minutes after revocation. Acceptable trade-off
  * but worth knowing.
  */
-export async function isDeviceActive(deviceId: string): Promise<boolean> {
+export async function isDeviceActive(deviceId: string, authVersion?:number): Promise<boolean> {
   const device = await findDevice(deviceId);
   if (!device) return false;
-  if (device.revokedAt) return false;
+  if (device.revokedAt || device.authVersion !== authVersion) return false;
   if (new Date(device.expiresAt).getTime() < Date.now()) return false;
   return true;
 }

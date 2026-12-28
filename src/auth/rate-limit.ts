@@ -135,3 +135,8 @@ export const registerEndpointLimiter = rateLimit({
   windowMs: 60 * 60 * 1000,
   limit: 10,
 });
+
+export const passkeyLimiter = rateLimit({
+  ...common, windowMs:60_000, limit:40,
+  keyGenerator: (req: Request) => ipKeyGenerator(clientIp(req)),
+});

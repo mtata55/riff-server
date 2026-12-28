@@ -1651,3 +1651,15 @@ button:hover {
 .toggle-switch.on .toggle-knob {
   transform: translateX(18px);
 }
+
+.agent-setup {
+  padding: 16px 20px;
+  margin-bottom: 20px;
+  border: 1px solid var(--color-ink);
+  background: white;
+}
+.agent-setup h3 { font-family: var(--font-serif); }
+.agent-setup p, .passkey-status { font-size: 14px; }
+.agent-setup div { margin: 8px 0; }
+.agent-setup code { user-select: all; overflow-wrap: anywhere; }
+.passkey-status { max-width: 18rem; }

@@ -184,6 +184,7 @@ export interface NudgeState {
 }
 
 export interface MagicInvite {
+  passkeyInvite?: boolean;
   specId?: string;
   token: string;           // mtk_ + crypto.randomBytes(32).toString('base64url')
   email: string;           // recipient email (lowercase, validated)

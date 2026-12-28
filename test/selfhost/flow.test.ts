@@ -1,34 +1,12 @@
+import { request, origin } from './request.js';
 import { it, expect, vi } from 'vitest';
 import { createHash } from 'node:crypto';
 import { issueOwnerLink } from '../../src/auth/owner-setup.js';
-import { IncomingMessage, ServerResponse } from 'node:http';
-import { Socket } from 'node:net';
-import { once } from 'node:events';
 import fs from 'node:fs/promises';
 import { createApp } from '../../src/index.js';
 import { getProvider } from '../../src/auth/federation.js';
 import { createOAuthState } from '../../src/auth/web-session.js';
 import { ensureDataDir } from '../../src/store/spec-store.js';
-
-// Drive the actual Express middleware chain without binding a TCP port.
-const origin = 'https://riff.example.com';
-async function request(app: ReturnType<typeof createApp>, url: string, cookie = '', body?: object, from = origin) {
-  const socket = new Socket();
-  const req = new IncomingMessage(socket);
-  const data = body ? JSON.stringify(body) : '';
-  req.url = url;
-  req.method = body ? 'POST' : 'GET';
-  req.headers = {host:'riff.example.com', origin:from, cookie, 'content-type':'application/json','content-length':String(Buffer.byteLength(data))};
-  req.push(data); req.push(null);
-  const res = new ServerResponse(req);
-  let text = '';
-  res.end = ((chunk: any) => { text += chunk?.toString() || ''; res.emit('finish'); return res; }) as typeof res.end;
-  const finished = once(res, 'finish');
-  app(req, res);
-  await finished;
-  socket.destroy();
-  return {status:res.statusCode, text, location:res.getHeader('location'), cookie:String(res.getHeader('set-cookie') ?? '').split(';')[0]};
-}
 
 it('enrolls once, opens a private spec, then admits only the verified teammate', async () => {
   const email = 'owner@example.com';

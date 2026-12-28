@@ -17,6 +17,7 @@
  * access token and vice versa.
  */
 
+import { findUserById } from '../store/user-store.js';
 import { randomBytes } from 'node:crypto';
 import { SignJWT, jwtVerify, importPKCS8, importSPKI } from 'jose';
 
@@ -52,13 +53,14 @@ function getIssuer(): string {
 }
 
 export interface SessionClaims {
+  authVersion?: number;
   userId: string;
   email: string;
 }
 
 export async function signSession(claims: SessionClaims): Promise<string> {
   const key = await getPrivateKey();
-  return new SignJWT({ email: claims.email })
+  return new SignJWT({ email: claims.email, authVersion:claims.authVersion })
     .setProtectedHeader({ alg: ALG })
     .setSubject(claims.userId)
     .setIssuer(getIssuer())
@@ -77,7 +79,8 @@ export async function verifySession(token: string): Promise<SessionClaims | null
       algorithms: [ALG],
     });
     if (typeof payload.sub !== 'string' || typeof payload.email !== 'string') return null;
-    return { userId: payload.sub, email: payload.email };
+    return { userId: payload.sub, email: payload.email,
+      ...(typeof payload.authVersion === 'number' ? {authVersion:payload.authVersion} : {}) };
   } catch {
     return null;
   }
@@ -119,7 +122,11 @@ export async function readSessionFromRequest(req: Request): Promise<SessionClaim
   const cookies = parseCookies(req);
   const token = cookies[SESSION_COOKIE_NAME];
   if (!token) return null;
-  return verifySession(token);
+  const claims = await verifySession(token);
+  if (!claims) return null;
+  const user = await findUserById(claims.userId);
+  if (!user || user.authVersion !== claims.authVersion) return null;
+  return claims;
 }
 
 // ---------- OAuth state (CSRF protection + flow context) ----------

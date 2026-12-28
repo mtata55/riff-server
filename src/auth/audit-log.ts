@@ -27,6 +27,8 @@ export type AuditEvent =
   | 'federation_success'
   | 'federation_mismatch'
   | 'signup_denied'
+  | 'invite_joined' | 'passkey_added' | 'passkey_login'
+  | 'recovery_issued' | 'recovery_used' | 'user_removed' | 'provider_approved'
   | 'bootstrap_used'
   | 'dcr_register'
   | 'security_alert';

@@ -1,3 +1,4 @@
+import { enabled as passkeysEnabled, ownerEmail } from './account-access.js';
 /**
  * Express route registration for the OAuth/federation surface.
  *
@@ -1176,7 +1177,7 @@ export function registerOAuthRoutes(app: Express): void {
       }
       // Create or fetch user, set session cookie.
       let user = await findUserByEmail(out.email);
-      if (user?.providers.some(p => p.type === 'bootstrap' && p.sub === 'owner')) {
+      if (user?.disabledAt || user?.vouchedByOwner || (passkeysEnabled() && !user) || user?.providers.some(p => p.type === 'bootstrap' && p.sub === 'owner')) {
         res.sendStatus(403); return;
       }
       if (!user) {
@@ -1186,7 +1187,7 @@ export function registerOAuthRoutes(app: Express): void {
           provider: { type: 'email-otp', sub: out.email },
         });
       }
-      const sessionToken = await signSession({ userId: user.userId, email: user.email });
+      const sessionToken = await signSession(user);
       setSessionCookie(res, sessionToken, getBaseUrl(req).startsWith('https://'));
       await logAudit({
         event: 'federation_success',
@@ -1252,6 +1253,13 @@ export function registerOAuthRoutes(app: Express): void {
     const { context, provider, identity, req, res, ip } = args;
 
     const account = await findUserByEmail(identity.primaryEmail);
+    if (account?.disabledAt || (passkeysEnabled() && !account && identity.primaryEmail.toLowerCase() !== ownerEmail())) {
+      res.status(403).send('Ask the server owner for a private spec invitation.'); return;
+    }
+    if (account?.vouchedByOwner && !account.providers.some(p=>p.type === provider)
+      && account.allowLink !== provider + ':' + account.email) {
+      res.status(403).send('The operator must approve linking this sign-in method over SSH.'); return;
+    }
     if (account?.providers.some(p => p.type === 'bootstrap' && p.sub === 'owner')
       && !account.providers.some(p => p.type === provider)
       && process.env.RIFF_OWNER_LINK !== provider + ':' + account.email) {
@@ -1291,7 +1299,7 @@ export function registerOAuthRoutes(app: Express): void {
         displayName: identity.name,
         provider: { type: provider, sub: identity.sub },
       });
-      const sessionToken = await signSession({ userId: user.userId, email: user.email });
+      const sessionToken = await signSession(user);
       setSessionCookie(res, sessionToken, getBaseUrl(req).startsWith('https://'));
       await logAudit({
         event: 'federation_success',
@@ -1359,7 +1367,7 @@ export function registerOAuthRoutes(app: Express): void {
         provider: { type: provider, sub: identity.sub },
       });
       const tokens = await issueDeviceForBrowserSession({ userId: user.userId, ip, label: deviceLabelFromUA(req.headers['user-agent']) });
-      const sessionToken = await signSession({ userId: user.userId, email: user.email });
+      const sessionToken = await signSession(user);
       setSessionCookie(res, sessionToken, getBaseUrl(req).startsWith('https://'));
       await logAudit({
         event: 'federation_success',
@@ -1409,7 +1417,7 @@ export function registerOAuthRoutes(app: Express): void {
         res.redirect(buildErrorRedirect(context.redirectUri, 'access_denied', context.clientState, 'Too many Cowork connections for this account.'));
         return;
       }
-      const sessionToken = await signSession({ userId: user.userId, email: user.email });
+      const sessionToken = await signSession(user);
       setSessionCookie(res, sessionToken, getBaseUrl(req).startsWith('https://'));
       await logAudit({
         event: 'federation_success',
@@ -1440,7 +1448,7 @@ export function registerOAuthRoutes(app: Express): void {
         displayName: identity.name,
         provider: { type: provider, sub: identity.sub },
       });
-      const sessionToken = await signSession({ userId: user.userId, email: user.email });
+      const sessionToken = await signSession(user);
       setSessionCookie(res, sessionToken, getBaseUrl(req).startsWith('https://'));
       await logAudit({
         event: 'federation_success',
@@ -1511,6 +1519,10 @@ function renderDevicePage(baseUrl: string, prefilled: string, csrfToken: string)
   );
 }
 
+function passkeyButton() {
+  return passkeysEnabled() ? '<button class="btn" id="passkey-login">Sign in with passkey</button><p id="message"></p><script type="module" src="/passkey.js"></script>' : '';
+}
+
 function renderCoworkAuthorizePage(clientId: string, clientName: string, redirectUri: string, codeChallenge: string, state: string, scopes: string[]): string {
   const qs = new URLSearchParams({
     client_id: clientId,
@@ -1523,9 +1535,10 @@ function renderCoworkAuthorizePage(clientId: string, clientName: string, redirec
   return pageShell(
     'Sign in to connect Cowork',
     `<h2>Sign in to Riff</h2>
+     ${passkeyButton()}
      <p class="muted"><strong>${safeClientName}</strong> is requesting access to your Riff account. Sign in to review what it will be able to do.</p>
      ${listAvailableProviders().includes('google') ? `<a class="btn" href="/oauth/authorize/start?provider=google&${qs.toString()}">Sign in with Google</a>` : ''}
-     ${listAvailableProviders().includes('github') ? `<a class="btn gh" href="/oauth/authorize/start?provider=github&${qs.toString()}">Sign in with GitHub</a>` : (listAvailableProviders().length ? '' : '<p>Sign-in is not configured. Contact the server operator.</p>')}`,
+     ${listAvailableProviders().includes('github') ? `<a class="btn gh" href="/oauth/authorize/start?provider=github&${qs.toString()}">Sign in with GitHub</a>` : (passkeysEnabled() || listAvailableProviders().length ? '' : '<p>Sign-in is not configured. Contact the server operator.</p>')}`,
   );
 }
 
@@ -1557,9 +1570,10 @@ function renderCliAuthorizePage(baseUrl: string, redirectUri: string, clientStat
   return pageShell(
     'Sign in to Riff',
     `<h2>Sign in to Riff</h2>
+     ${passkeyButton()}
      <p class="muted">Choose how to sign in. We'll send you back to your terminal.</p>
      ${listAvailableProviders().includes('google') ? `<a class="btn" href="/cli/authorize/start?provider=google&redirect_uri=${ru}&client_state=${cs}">Sign in with Google</a>` : ''}
-     ${listAvailableProviders().includes('github') ? `<a class="btn gh" href="/cli/authorize/start?provider=github&redirect_uri=${ru}&client_state=${cs}">Sign in with GitHub</a>` : (listAvailableProviders().length ? '' : '<p>Sign-in is not configured. Contact the server operator.</p>')}`,
+     ${listAvailableProviders().includes('github') ? `<a class="btn gh" href="/cli/authorize/start?provider=github&redirect_uri=${ru}&client_state=${cs}">Sign in with GitHub</a>` : (passkeysEnabled() || listAvailableProviders().length ? '' : '<p>Sign-in is not configured. Contact the server operator.</p>')}`,
   );
 }
 

@@ -5,7 +5,9 @@ import * as specStore from '../store/spec-store.js';
 import * as versionStore from '../store/version-store.js';
 import * as changelogStore from '../store/changelog-store.js';
 import { eventBus } from '../sse/event-bus.js';
-import { createInvite } from '../store/invite-store.js';
+import { enabled, ownerEmail } from '../auth/account-access.js';
+import { findUserByEmail } from '../store/user-store.js';
+import { createInvite, invitePath } from '../store/invite-store.js';
 import { listAvailableProviders } from '../auth/federation.js';
 import { sendInviteEmail } from '../notifications/email.js';
 
@@ -266,22 +268,39 @@ type Invitation = {
   inviteUrl?: string;
   expiresAt?: string;
   signInConfigured?: boolean;
+  requiresExistingAccount?: boolean;
 };
 
-async function signInLink(meta: SpecMeta, email: string, inviter: string) {
+export class RemovedInvitee extends Error {
+  constructor() { super('This account was removed from the server and cannot be invited again.'); }
+}
+
+async function inviteeAccount(email:string) {
+  const account = await findUserByEmail(email);
+  if (account?.disabledAt) throw new RemovedInvitee();
+  return account;
+}
+
+export async function signInLink(meta: SpecMeta, email: string, inviter: string, actor?:string):Promise<Partial<Invitation>> {
   if (!meta.createdByEmail) return {};
   const base = process.env.RIFF_BASE_URL || process.env.SPEC_COLLAB_BASE_URL || 'http://localhost:3100';
-  const invite = await createInvite(email, meta.createdByEmail, inviter, null, meta.specId);
+  const passkeys = enabled();
+  if (passkeys && (!actor || actor.toLowerCase() !== meta.createdByEmail.toLowerCase())) throw Error('Creator required');
+  const account = passkeys ? await inviteeAccount(email) : null;
+  const invite = await createInvite(email, meta.createdByEmail, inviter, null, meta.specId, passkeys);
+  const canCreate = passkeys && invite.invitedBy === ownerEmail() && invite.email !== ownerEmail();
   return {
-    inviteUrl: new URL('/invite/' + invite.token, base).href,
+    inviteUrl: new URL(invitePath(invite), base).href,
     expiresAt: invite.expiresAt,
-    signInConfigured: listAvailableProviders().length > 0,
+    signInConfigured: passkeys || listAvailableProviders().length > 0,
+    ...(passkeys && {requiresExistingAccount:!canCreate || !!account}),
   };
 }
 
 export async function inviteParticipant(params: {
   specId: string;
   invitedBy: string;
+  actor?: string;
   participantName: string;
   email: string;
   skipEmail?: boolean;
@@ -301,7 +320,7 @@ export async function inviteParticipant(params: {
     if (existing?.email && existing.email.trim().toLowerCase() !== params.email.trim().toLowerCase()) {
       throw new Error('This participant name is already associated with another address');
     }
-    const link = await signInLink(meta, params.email, params.invitedBy);
+    const link = await signInLink(meta, params.email, params.invitedBy, params.actor);
 
     const emails = await specStore.readEmails(params.specId);
     emails[params.participantName] = params.email;
@@ -369,14 +388,18 @@ export async function inviteParticipant(params: {
 export async function inviteParticipants(params: {
   specId: string;
   invitedBy: string;
+  actor?: string;
   participants: Array<{ name: string; email: string }>;
 }): Promise<{ results: Invitation[]; emailSent: boolean }> {
+  // Reject a batch containing a removed teammate before adding anyone.
+  if (enabled()) for (const p of params.participants) await inviteeAccount(p.email);
   const results: Invitation[] = [];
 
   for (const p of params.participants) {
     const result = await inviteParticipant({
       specId: params.specId,
       invitedBy: params.invitedBy,
+      actor: params.actor,
       participantName: p.name,
       email: p.email,
       skipEmail: true,

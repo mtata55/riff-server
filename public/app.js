@@ -1,3 +1,4 @@
+import { watchAgent } from './agent-setup.js';
 import { html, render, useState, useEffect, useCallback, useRef } from '/vendor/htm-preact-3.1.1.module.js';
 
 const API = '/api';
@@ -209,6 +210,54 @@ function Toasts({ toasts }) {
   `;
 }
 
+function PasskeyButton({ mode }) {
+  const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState(false);
+  const login = mode === 'login';
+  async function submit() {
+    setBusy(true);
+    setMessage('');
+    try {
+      const { passkey, passkeyMessage } = await import('/passkey.js');
+      try {
+        await passkey(mode);
+        if (login) location.reload();
+        else setMessage('Passkey saved.');
+      } catch (err) { setMessage(passkeyMessage(err)); }
+    } catch { setMessage('Could not load passkey support. Check your connection and try again.'); }
+    finally { setBusy(false); }
+  }
+  return html`<div>
+    <button class=${login ? 'btn-primary' : 'btn-secondary btn-small'} disabled=${busy} onClick=${submit}>
+      ${login ? 'Sign in with passkey' : 'Add a passkey'}
+    </button>
+    <div role="status" class="passkey-status">${message}</div>
+  </div>`;
+}
+
+function AgentSetup({ email }) {
+  const [command, setCommand] = useState('');
+  const [notice, setNotice] = useState('');
+  const watcher = useRef(null);
+  useEffect(() => {
+    watcher.current = watchAgent(email, api, setCommand);
+    return watcher.current.stop;
+  }, [email]);
+  if (!command) return null;
+  async function copy() {
+    try { await navigator.clipboard.writeText(command); setNotice('Copied'); }
+    catch { setNotice('Select the command to copy it manually.'); }
+  }
+  return html`<aside class="agent-setup">
+    <button class="btn-icon" style="float:right" aria-label="Dismiss agent setup" onClick=${()=>watcher.current.dismiss()}>×</button>
+    <h3>Connect your agent</h3>
+    <p>Run this in your terminal and sign in with this browser.</p>
+    <div><code>${command}</code> <button class="btn-secondary btn-small" onClick=${copy}>Copy</button>
+      <span role="status">${notice}</span></div>
+    <p>Then ask your agent, “List my Riff specs and open the one I just joined.”</p>
+  </aside>`;
+}
+
 // Sign-In Screen
 function SignInScreen({ onSignIn }) {
   const [loading, setLoading] = useState(true);
@@ -222,9 +271,10 @@ function SignInScreen({ onSignIn }) {
   const providers = _authConfig?.providers || [];
   return html`<div class="join-screen">
     <h2>Riff</h2>
+    ${_authConfig?.passkeys && html`<${PasskeyButton} mode="login" />`}
     ${providers.includes('google') && html`<a class="btn-primary" href="/oauth/google/start">Sign in with Google</a>`}
     ${providers.includes('github') && html`<a class="btn-primary" href="/oauth/github/start">Sign in with GitHub</a>`}
-    ${!providers.length && html`<p>Sign-in is not configured. Ask the server owner for access. Owners can reopen a session with the launcher’s --login option or run sudo riff owner-login over SSH.</p>`}
+    ${!_authConfig?.passkeys && !providers.length && html`<p>Sign-in is not configured. Ask the server owner for access. Owners can reopen a session with the launcher’s --login option or run sudo riff owner-login over SSH.</p>`}
     ${_authConfig?.allowedDomain && html`<p>Use your @${_authConfig.allowedDomain} account.</p>`}
   </div>`;
 }
@@ -770,7 +820,8 @@ function SpecList({ participantName, user, onSelect, onSignOut, embedded }) {
             ${user.email && html`<${DmBadge} user=${user} />`}
             ${user.email && html`<a class="dm-badge" href="#/groups" onClick=${e => { e.preventDefault(); window.location.hash = '/groups'; }}>Groups</a>`}
 
-            <button class="btn-secondary btn-small" onClick=${onSignOut}>Sign out</button>
+              ${_authConfig?.passkeys && html`<${PasskeyButton} mode="register" />`}
+          <button class="btn-secondary btn-small" onClick=${onSignOut}>Sign out</button>
           </div>
         </div>
       `}
@@ -848,10 +899,10 @@ function SpecInvites({ specId, participants }) {
   }
   return html`<details>
     <summary>Share a sign-in link</summary>
-    <p>Links expire after 48 hours. Share privately. Only the matching verified account can sign in. Revoking a link keeps spec access.</p>
-    ${!_authConfig?.providers?.length && html`<p>Configure Google or GitHub before inviting teammates.</p>`}
+    <p>Links expire after 48 hours. Share privately. ${_authConfig?.passkeys ? 'Anyone holding an owner invitation can claim a new account. Existing users must sign in first.' : 'Only the matching verified account can sign in.'} Revoking a link keeps spec access.</p>
+    ${!_authConfig?.passkeys && !_authConfig?.providers?.length && html`<p>Configure Google or GitHub before inviting teammates.</p>`}
     ${participants.filter(p => p.email).map(p => html`<div>
-      ${p.name} <button disabled=${!_authConfig?.providers?.length} onClick=${() => manage(p.email,false)}>Copy link</button>
+      ${p.name} <button disabled=${!_authConfig?.passkeys && !_authConfig?.providers?.length} onClick=${() => manage(p.email,false)}>Copy link</button>
       <button onClick=${() => manage(p.email,true)}>Revoke link</button>
     </div>`)}
     <p role="status">${notice}</p>
@@ -964,6 +1015,7 @@ function SpecView({ specId, ownerEmail, participantName, onBack, initialDiscussi
     <div>
       <span class="back-link" onClick=${onBack}>${'\u2190'} Back</span>
       ${isFinalized && html`<div class="finalized-banner">Finalized by ${spec.meta.finalizedBy} on ${spec.meta.finalizedAt?.split('T')[0]}</div>`}
+      ${_authConfig?.passkeys && html`<${AgentSetup} email=${ownerEmail} />`}
       <div class="spec-view">
         <div class="spec-header">
           <h2>${spec.meta.title}</h2>
@@ -1794,7 +1846,7 @@ function CoworkConnectCard() {
       <ol style="margin: 6px 0 10px; padding-left: 20px; color: #555; font-size: 13px; line-height: 1.6;">
         <li>In Cowork: <strong>Settings → Connectors → Add custom connector</strong></li>
         <li>Paste the URL below</li>
-        <li>Sign in with Google or GitHub, click <strong>Allow</strong></li>
+        <li>Sign in${_authConfig?.passkeys ? '' : ' with Google or GitHub'}, click <strong>Allow</strong></li>
       </ol>
       <div style="display: flex; gap: 8px; align-items: center; background: #fff; border: 1px solid #d0d7e2; border-radius: 6px; padding: 8px 10px;">
         <code style="flex: 1; color: #222; font-family: monospace; font-size: 13px; overflow-x: auto; white-space: nowrap;">${mcpUrl}</code>
@@ -1823,11 +1875,12 @@ function DecisionFeed({ user, onSelectSpec, onSignOut }) {
           <span class="user-info">${user.name}</span>
           <button class="btn-icon" onClick=${() => setPrefsOpen(true)} title="Notification preferences">⚙</button>
           <button class="btn-secondary btn-small" onClick=${() => { window.location.hash = '/devices'; }}>Devices</button>
+            ${_authConfig?.passkeys && html`<${PasskeyButton} mode="register" />`}
           <button class="btn-secondary btn-small" onClick=${onSignOut}>Sign out</button>
         </div>
       </div>
       <${NotificationPreferences} open=${prefsOpen} onClose=${() => setPrefsOpen(false)} />
-      <${CoworkConnectCard} />
+      ${_authConfig?.passkeys ? html`<${AgentSetup} email=${user.email} />` : html`<${CoworkConnectCard} />`}
       <div class="view-toggle">
         <button class="view-btn ${activeTab === 'decisions' ? 'active' : ''}" onClick=${() => setActiveTab('decisions')}>Decisions</button>
         <button class="view-btn ${activeTab === 'messages' ? 'active' : ''}" onClick=${() => setActiveTab('messages')}>Messages</button>

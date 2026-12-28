@@ -18,7 +18,7 @@ git clone https://github.com/mtata55/riff-server && cd riff-server
 node selfhost/launch.mjs
 ```
 
-The experimental launcher sets up a 1 GB server with swap, a firewall, HTTPS and Riff. It asks for a DigitalOcean token and shows the live price before approval. Optionally add `--context NAME` to reuse a doctl login. Sign in as the owner through your browser and SSH. Configure Google or GitHub when inviting people, or use `--provider-first` to start with Google. Read the [first sign-in and recovery instructions](selfhost/README.md#first-sign-in). Use `--destroy` to remove the installation.
+The experimental launcher sets up a 1 GB server with swap, a firewall, HTTPS and Riff. It asks for a DigitalOcean token and shows the live price before approval. Optionally add `--context NAME` to reuse a doctl login. Sign in as the owner through your browser and SSH. Invite teammates with private spec links and passkeys, or use `--provider-first` to start with Google. Read the [first sign-in and recovery instructions](selfhost/README.md#first-sign-in). Use `--destroy` to remove the installation.
 
 See [`selfhost/README.md`](selfhost/README.md) for other servers, updates, backups and what the check covers.
 

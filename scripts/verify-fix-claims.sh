@@ -255,4 +255,17 @@ grep -Fq 'process.env.RIFF_OWNER_LINK !==' "$OAUTH_ROUTES" || fail "owner linkin
 grep -Fq 'markInviteClaimed(context.inviteToken, true)' "$OAUTH_ROUTES" || fail "invite must be consumed once"
 grep -Fq "requireSpecCreator" src/rest/routes.ts || fail "spec invites require creator"
 test -f test/selfhost/flow.test.ts || fail "self-host sign-in regression coverage missing"
+# A spec invitation can create a fresh teammate, never authenticate an existing identity.
+grep -Fq 'session.userId !== account.userId' src/auth/join.ts || fail "existing invitee must already be signed in"
+grep -Fq 'invite.invitedBy !== ownerEmail() || invite.email === ownerEmail()' src/auth/join.ts || fail "owner-only invitation guard missing"
+grep -Fq 'await createUser({email:invite.email' src/auth/join.ts || fail "invite must strictly create, never link"
+grep -Fq 'if (created)' src/auth/join.ts || fail "invite session must be limited to newly created accounts"
+# Refuse removed accounts before issuing or reusing an invitation.
+lifecycle=src/core/spec-lifecycle.ts
+grep -Fq 'if (account?.disabledAt) throw new RemovedInvitee' "$lifecycle" || fail "removed invitee guard missing"
+awk '/export async function signInLink\(/ {inside=1}
+     inside && /await inviteeAccount\(email\)/ {checked=1}
+     inside && /await createInvite\(/ {issued=checked; exit}
+     END {exit !issued}' "$lifecycle" || fail "check removed accounts before creating links"
+grep -Fq 'refuses removed recipients before issuing links on REST, web and MCP' test/selfhost/passkey.test.ts || fail "removed account regression test missing"
 echo "verify-fix-claims: OK"

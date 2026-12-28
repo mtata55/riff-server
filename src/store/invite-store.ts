@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { getDataDir } from './spec-store.js';
 import { withSpecLock } from '../utils/file-lock.js';
 import { upsertUser } from './user-registry.js';
@@ -28,7 +28,9 @@ async function readInvites(): Promise<MagicInvite[]> {
 
 async function writeInvites(invites: MagicInvite[]): Promise<void> {
   await fs.mkdir(getInvitesDir(), { recursive: true });
-  await fs.writeFile(getInvitesPath(), JSON.stringify(invites, null, 2));
+  const tmp = getInvitesPath() + '.' + randomBytes(12).toString('hex');
+  await fs.writeFile(tmp, JSON.stringify(invites, null, 2), {mode:0o600});
+  await fs.rename(tmp,getInvitesPath());
 }
 
 function isExpired(invite: MagicInvite): boolean {
@@ -41,6 +43,7 @@ export async function createInvite(
   inviterName: string,
   onboardingContext?: OnboardingContext | null,
   specId?: string,
+  passkeyInvite = false,
 ): Promise<MagicInvite> {
   const canonical = email.toLowerCase().trim();
   return withSpecLock(getInvitesDir(), async () => {
@@ -48,13 +51,15 @@ export async function createInvite(
 
     // Return existing non-expired unclaimed invite (idempotent)
     const existing = invites.find(
-      i => i.specId === specId && i.email === canonical && !i.claimedAt && !isExpired(i),
+      i => i.specId === specId && i.email === canonical && !i.claimedAt && !isExpired(i)
+        && !!i.passkeyInvite === passkeyInvite && (!passkeyInvite || i.invitedBy === invitedBy.toLowerCase().trim()),
     );
     if (existing) return existing;
 
     const now = new Date();
     const invite: MagicInvite = {
       ...(specId && { specId }),
+      ...(passkeyInvite && {passkeyInvite:true}),
       token: `mtk_${randomBytes(32).toString('base64url')}`,
       email: canonical,
       invitedBy: invitedBy.toLowerCase().trim(),
@@ -109,7 +114,7 @@ export async function verifyInvite(token: string): Promise<MagicInvite | null> {
   return withSpecLock(getInvitesDir(), async () => {
     const invites = await readInvites();
     const invite = invites.find(i => i.token === token);
-    if (!invite) return null;
+    if (!invite || invite.passkeyInvite) return null;
 
     if (!invite.emailVerified) {
       invite.emailVerified = true;
@@ -137,7 +142,7 @@ export async function markInviteClaimed(token: string, once = false): Promise<Ma
   return withSpecLock(getInvitesDir(), async () => {
     const invites = await readInvites();
     const invite = invites.find(i => i.token === token);
-    if (!invite) return null;
+    if (!invite || invite.passkeyInvite) return null;
     if (isExpired(invite)) throw new Error('Invite expired');
     if (invite.claimedAt) return once ? null : invite;
     invite.claimedAt = new Date().toISOString();
@@ -154,7 +159,7 @@ export async function findPendingInvite(email: string): Promise<MagicInvite | nu
 
 export async function getInviteByToken(token: string): Promise<MagicInvite | null> {
   const invites = await readInvites();
-  return invites.find(i => i.token === token) || null;
+  return invites.find(i => i.token === token && !i.passkeyInvite) || null;
 }
 
 export async function cleanExpiredInvites(): Promise<number> {
@@ -174,5 +179,36 @@ export async function revokeSpecInvite(specId: string, email: string): Promise<v
   await withSpecLock(getInvitesDir(), async () => {
     const invites = await readInvites();
     await writeInvites(invites.filter(i => i.specId !== specId || i.email !== email || i.claimedAt));
+  });
+}
+
+export function invitePath(invite:MagicInvite) {
+  if (!invite.passkeyInvite) return '/invite/' + invite.token;
+  return '/access/invite/' + createHash('sha256').update(invite.token).digest('hex') + '#' + invite.token;
+}
+
+export async function previewInvitation(hash:string) {
+  return (await readInvites()).find(i=>i.passkeyInvite && !i.claimedAt && !isExpired(i) &&
+    createHash('sha256').update(i.token).digest('hex') === hash);
+}
+
+// Use the same cross-process lock as revoke. The account store separately
+// enforces unique email, even against a simultaneous federation callback.
+export async function joinInvitation<T>(token:string, join:(i:MagicInvite)=>Promise<T>) {
+  return withSpecLock(getInvitesDir(), async () => {
+    const invites = await readInvites();
+    const invite = invites.find(i=>i.passkeyInvite && i.token === token);
+    if (!invite || invite.claimedAt || !(Date.parse(invite.expiresAt) > Date.now())) throw Error('Invalid invite');
+    const result = await join(invite);
+    invite.claimedAt = new Date().toISOString();
+    await writeInvites(invites);
+    return result;
+  });
+}
+
+export async function revokeUserInvites(email:string) {
+  await withSpecLock(getInvitesDir(), async () => {
+    const invites = await readInvites();
+    await writeInvites(invites.filter(i=>i.claimedAt || (i.email !== email && i.invitedBy !== email)));
   });
 }
