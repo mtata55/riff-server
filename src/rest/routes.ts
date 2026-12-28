@@ -326,7 +326,13 @@ router.post('/specs/:specId/invite-link', requireScope(SCOPES.SPECS_WRITE), requ
     await inviteStore.revokeSpecInvite(specId, email);
     res.json({revoked:true}); return;
   }
-  const link = await specLifecycle.signInLink(meta,email,getParticipantName(req),req.user!.email);
+  let link;
+  try {
+    link = await specLifecycle.signInLink(meta,email,getParticipantName(req),req.user!.email);
+  } catch (err) {
+    if (!(err instanceof specLifecycle.RemovedInvitee)) throw err;
+    res.status(400).json({error:err.message}); return;
+  }
   if (!link.inviteUrl) { res.sendStatus(403); return; }
   const url = new URL(link.inviteUrl);
   res.set('Cache-Control','no-store').json({path:url.pathname + url.hash, expiresAt:link.expiresAt});

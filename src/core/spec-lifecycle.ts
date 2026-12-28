@@ -271,18 +271,29 @@ type Invitation = {
   requiresExistingAccount?: boolean;
 };
 
+export class RemovedInvitee extends Error {
+  constructor() { super('This account was removed from the server and cannot be invited again.'); }
+}
+
+async function inviteeAccount(email:string) {
+  const account = await findUserByEmail(email);
+  if (account?.disabledAt) throw new RemovedInvitee();
+  return account;
+}
+
 export async function signInLink(meta: SpecMeta, email: string, inviter: string, actor?:string):Promise<Partial<Invitation>> {
   if (!meta.createdByEmail) return {};
   const base = process.env.RIFF_BASE_URL || process.env.SPEC_COLLAB_BASE_URL || 'http://localhost:3100';
   const passkeys = enabled();
   if (passkeys && (!actor || actor.toLowerCase() !== meta.createdByEmail.toLowerCase())) throw Error('Creator required');
+  const account = passkeys ? await inviteeAccount(email) : null;
   const invite = await createInvite(email, meta.createdByEmail, inviter, null, meta.specId, passkeys);
   const canCreate = passkeys && invite.invitedBy === ownerEmail() && invite.email !== ownerEmail();
   return {
     inviteUrl: new URL(invitePath(invite), base).href,
     expiresAt: invite.expiresAt,
     signInConfigured: passkeys || listAvailableProviders().length > 0,
-    ...(passkeys && {requiresExistingAccount:!canCreate || !!await findUserByEmail(email)}),
+    ...(passkeys && {requiresExistingAccount:!canCreate || !!account}),
   };
 }
 
@@ -380,6 +391,8 @@ export async function inviteParticipants(params: {
   actor?: string;
   participants: Array<{ name: string; email: string }>;
 }): Promise<{ results: Invitation[]; emailSent: boolean }> {
+  // Reject a batch containing a removed teammate before adding anyone.
+  if (enabled()) for (const p of params.participants) await inviteeAccount(p.email);
   const results: Invitation[] = [];
 
   for (const p of params.participants) {

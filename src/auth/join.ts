@@ -39,7 +39,9 @@ export function registerJoin(app:Express) {
       res.set('Content-Security-Policy',"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'")
         .send(`<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Join Riff</title><link rel="stylesheet" href="/passkey.css"><main><h1>Join ${escape(meta.title)}</h1>
+<p>Riff is a place to write and discuss specs with your team and your AI agents.</p>
 <p>${escape(invite.inviterName)} (${escape(invite.invitedBy)}) invited <strong>${escape(invite.email)}</strong>.</p>
+${!existing && !wrongAccount ? '<p>After you click Join, your browser will ask for your fingerprint, face or device PIN to save a passkey.</p>' : ''}
 ${login && !wrongAccount ? '<p>Sign in to the invited account first, then press Join.</p><button id="passkey-login">Sign in with passkey</button>' +
   (listAvailableProviders().length ? ' <a href="/" target="_blank" rel="noopener">Sign in with your provider in a new tab</a>' : '') : ''}
 ${wrongAccount ? '<p>You are signed in with a different account. Open the original private link in a separate browser profile.</p>' : '<button id="join">Join</button>'}<p id="message" role="status"></p></main>

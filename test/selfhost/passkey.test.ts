@@ -9,6 +9,7 @@ import { issueDeviceForBrowserSession, tokenForRefreshToken } from '../../src/au
 import { authenticateToken } from '../../src/middleware/auth.js';
 import { createUser, findUserByEmail } from '../../src/store/user-store.js';
 import { ensureDataDir } from '../../src/store/spec-store.js';
+import { connectAs } from '../helpers/mcp-auth-client.js';
 import { request, origin } from './request.js';
 
 const app = createApp();
@@ -54,11 +55,7 @@ function authenticator() {
   const cred = randomBytes(32);
   const id = b64(cred);
   let userHandle:string;
-  return async (mode:'register'|'login', session='', host='riff.example.com', uv=true, from=origin) => {
-    const path = '/access/'+mode;
-    const options = await request(app,path+'/options',session,{});
-    expect(options.status).toBe(200);
-    const data = JSON.parse(options.text);
+  function answer(data:any, mode:'register'|'login', host='riff.example.com', uv=true, from=origin) {
     const register = mode === 'register';
     if (register) userHandle = data.user.id;
     const client = Buffer.from(JSON.stringify({challenge:data.challenge,origin:from,type:register?'webauthn.create':'webauthn.get'}));
@@ -66,9 +63,16 @@ function authenticator() {
     const response = register ? {attestationObject:b64(isoCBOR.encode(new Map<string,any>([
       ['fmt','none'],['attStmt',new Map()],['authData',Buffer.concat([auth,Buffer.alloc(16),Buffer.from([0,32]),cred,cose])],
     ])))} : {userHandle,authenticatorData:b64(auth),signature:b64(sign('sha256',Buffer.concat([auth,sha(client)]),pair.privateKey))};
-    const body = {id,rawId:id,type:'public-key',clientExtensionResults:{},response:{...response,clientDataJSON:b64(client)}};
+    return {id,rawId:id,type:'public-key',clientExtensionResults:{},response:{...response,clientDataJSON:b64(client)}};
+  }
+  const verify = async (mode:'register'|'login', session='', host='riff.example.com', uv=true, from=origin) => {
+    const path = '/access/'+mode;
+    const options = await request(app,path+'/options',session,{});
+    expect(options.status).toBe(200);
+    const body = answer(JSON.parse(options.text),mode,host,uv,from);
     return () => request(app,path+'/verify',[session,options.cookie].filter(Boolean).join('; '),body);
   };
+  return Object.assign(verify,{answer});
 }
 
 it('previews without consuming, joins once, registers and signs in with a passkey and authorizes the CLI',async()=>{
@@ -79,6 +83,8 @@ it('previews without consuming, joins once, registers and signs in with a passke
     expect(r.text).toContain(guest);
     expect(r.text).toContain('Private plan');
     expect(r.text).toContain(admin);
+    expect(r.text).toContain('write and discuss specs');
+    expect(r.text).toContain('fingerprint, face or device PIN');
     expect(r.text).not.toContain(secret);
     expect(r.cookie).toBe('');
   }
@@ -196,41 +202,116 @@ it('rotates recovery links and invalidates browser, passkey, device and pending 
   expect(await authenticateToken(second.access_token)).toBeNull();
   expect((await tokenForRefreshToken({refreshToken:second.refresh_token})).ok).toBe(false);
   await expect(manageAccount('recover-user',guest)).rejects.toThrow();
-  expect((await (await invite()).join()).status).toBe(403);
 });
 
-it('keeps a session and offers recovery when the browser cancels saving the passkey',async()=>{
+it('refuses removed recipients before issuing links on REST, web and MCP', async()=>{
+  await (await invite()).join();
+  await manageAccount('remove-user',guest);
+  const recipient = {name:guest.split('@')[0], email:guest.toUpperCase()};
+  const participants = [{name:'Other',email:'other@example.com'},recipient];
+  for (const [route, body] of [
+    ['/invite',{email:recipient.email,participantName:recipient.name}],
+    ['/invite',{participants}],
+    ['/invite-link',{email:recipient.email}],
+  ] as const) {
+    const r = await request(app,spec+route,ownerCookie,body);
+    expect(r.status).toBe(400);
+    expect(JSON.parse(r.text).error).toContain('removed');
+    expect(r.text).not.toMatch(/inviteUrl|mtk_|access\/invite/);
+  }
+  const agent = await connectAs({email:admin,name:'Owner'});
+  try {
+    await agent.client.callTool({name:'enter_spec_mode',arguments:{specId:spec.split('/').pop()}});
+    const r = await agent.client.callTool({name:'invite_participant',arguments:{participants}});
+    expect(r.isError).toBe(true);
+    expect(JSON.stringify(r)).toContain('removed');
+    expect(JSON.stringify(r)).not.toMatch(/inviteUrl|mtk_/);
+  } finally { await agent.close(); }
+  expect((await request(app,spec,ownerCookie)).text).not.toContain('other@example.com');
+});
+
+it.each(['join','recover'])('retries registration without redeeming %s again',async mode=>{
   const invitation = await invite();
-  const joinButton:any = {};
+  let pathname = invitation.pathname, secret = invitation.secret;
+  if (mode === 'recover') {
+    await invitation.join();
+    pathname = '/access/recover';
+    secret = new URL(await manageAccount('recover-user',guest)).hash.slice(1);
+  }
+  const button:any = {};
   const message:any = {after:vi.fn()};
   const link:any = {};
-  const create = vi.fn().mockRejectedValue(new Error('Cancelled'));
+  const key = authenticator();
+  const create = vi.fn().mockRejectedValueOnce(new DOMException('Cancelled','NotAllowedError'))
+    .mockImplementation(async ({publicKey})=>({toJSON:()=>key.answer(publicKey,'register')}));
   const history = {replaceState:vi.fn()};
-  let session = '';
+  const replace = vi.fn();
+  let session = '', challenge = '';
   const fetch = vi.fn(async (path:string, options:any) => {
-    const response = await request(app,path,session,JSON.parse(options.body));
+    const response = await request(app,path,[session,challenge].filter(Boolean).join('; '),JSON.parse(options.body));
     if (response.cookie.startsWith('riff_session=')) session = response.cookie;
+    if (response.cookie.startsWith('__Host-riff-challenge=')) challenge = response.cookie;
     return new Response(response.text,{status:response.status});
   });
   vi.stubGlobal('document',{
-    querySelector:(id:string)=>id==='#join'?joinButton:id==='#message'?message:null,
+    querySelector:(id:string)=>id==='#'+mode?button:id==='#message'?message:null,
     createElement:()=>link,
   });
-  vi.stubGlobal('location',{pathname:invitation.pathname,hash:'#'+invitation.secret});
+  vi.stubGlobal('location',{pathname,hash:'#'+secret,replace});
   vi.stubGlobal('history',history);
   vi.stubGlobal('navigator',{credentials:{create}});
   vi.stubGlobal('PublicKeyCredential',{parseCreationOptionsFromJSON:(o:unknown)=>o});
   vi.stubGlobal('fetch',fetch);
   try {
+    vi.resetModules();
     await import('../../public/passkey.js');
     expect(fetch).not.toHaveBeenCalled();
-    expect(history.replaceState).toHaveBeenCalledWith(null,'',invitation.pathname);
-    await joinButton.onclick();
+    expect(history.replaceState).toHaveBeenCalledWith(null,'',pathname);
+    await button.onclick();
     expect(create).toHaveBeenCalledOnce();
-    expect(message.textContent).toContain('ask the owner for a new link');
-    expect(link.href).toBe('/#/spec/'+spec.split('/').pop());
+    expect(message.textContent).toMatch(/cancelled.*home page.*ask the owner for a new link/);
+    expect(link.textContent).toBe('Continue to Riff');
+    expect(link.href).toBe(mode==='recover'?'/':'/#/spec/'+spec.split('/').pop());
     expect((await request(app,spec,session)).status).toBe(200);
+    expect(button.textContent).toBe('Try again');
+    expect(button.disabled).toBe(false);
+    await button.onclick();
+    expect(fetch.mock.calls.map(([path])=>path)).toEqual([pathname,'/access/register/options','/access/register/options','/access/register/verify']);
+    expect(replace).toHaveBeenCalledWith(link.href);
+    expect((await findUserByEmail(guest))?.passkeys).toHaveLength(1);
   } finally { vi.unstubAllGlobals(); }
+});
+
+it('distinguishes browser support, network and refusal without echoing server details', async()=>{
+  vi.stubGlobal('document',{querySelector:()=>null});
+  vi.stubGlobal('location',{pathname:'/'});
+  try {
+    const {passkey,passkeyMessage} = await import('../../public/passkey.js');
+    const reason = () => passkey('register').catch(passkeyMessage);
+    vi.stubGlobal('PublicKeyCredential',undefined);
+    expect(await reason()).toContain('browser does not support');
+    vi.stubGlobal('PublicKeyCredential',{parseCreationOptionsFromJSON:vi.fn()});
+    vi.stubGlobal('navigator',{credentials:{create:vi.fn()}});
+    vi.stubGlobal('fetch',vi.fn().mockRejectedValueOnce(new Error('private detail'))
+      .mockResolvedValueOnce(new Response('private detail',{status:403})));
+    expect(await reason()).toMatch(/^Network error/);
+    expect(await reason()).toBe('The server refused the request. Check your session and try again.');
+  } finally { vi.unstubAllGlobals(); }
+});
+
+it('logs only fixed passkey failure codes for options and verify',async()=>{
+  const warn = vi.spyOn(console,'warn').mockImplementation(()=>{});
+  const body = {secret:'sensitive',id:'private-credential',challenge:'private-challenge'};
+  await request(app,'/access/register/options','riff_session=private-cookie',body);
+  const options = await request(app,'/access/register/options',ownerCookie,{});
+  await request(app,'/access/register/verify',ownerCookie+'; '+options.cookie,body);
+  await request(app,'/access/login/verify','',body);
+  await request(app,'/access/private-input/verify','',body);
+  expect(warn.mock.calls).toEqual([
+    ['[passkey] ceremony=register stage=options reason=missing_session'],
+    ['[passkey] ceremony=register stage=verify reason=registration_rejected'],
+    ['[passkey] ceremony=login stage=verify reason=challenge_missing'],
+  ]);
 });
 
 it('expires recovery links and records actions without bearer secrets', async()=>{

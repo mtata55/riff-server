@@ -1,60 +1,89 @@
+class PasskeyError extends Error {}
+
+export function passkeyMessage(error) {
+  if (error instanceof PasskeyError) return error.message;
+  if (error?.name === 'NotAllowedError' || error?.name === 'AbortError') {
+    return 'The passkey prompt was cancelled or timed out.';
+  }
+  if (error?.name === 'NotSupportedError') return 'This browser does not support passkeys. Try a current browser.';
+  return 'The device could not complete the passkey request.';
+}
+
 async function post(path, body) {
-  const response = await fetch('/access/' + path, {
-    method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body),
-  });
-  if (!response.ok) throw Error('Request refused');
+  let response;
+  try {
+    response = await fetch('/access/' + path, {
+      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body),
+    });
+  } catch {
+    throw new PasskeyError('Network error. Check your connection and try again.');
+  }
+  if (!response.ok) throw new PasskeyError('The server refused the request. Check your session and try again.');
   return response.json();
 }
 
 export async function passkey(mode) {
-  const options = await post(mode + '/options', {});
   const registering = mode === 'register';
+  const parse = registering ? 'parseCreationOptionsFromJSON' : 'parseRequestOptionsFromJSON';
+  if (!globalThis.PublicKeyCredential?.[parse] || !navigator.credentials?.[registering ? 'create' : 'get']) {
+    throw new PasskeyError('This browser does not support passkeys. Try a current browser.');
+  }
+  const publicKey = PublicKeyCredential[parse](await post(mode + '/options', {}));
   const credential = registering
-    ? await navigator.credentials.create({publicKey:PublicKeyCredential.parseCreationOptionsFromJSON(options)})
-    : await navigator.credentials.get({publicKey:PublicKeyCredential.parseRequestOptionsFromJSON(options)});
+    ? await navigator.credentials.create({publicKey})
+    : await navigator.credentials.get({publicKey});
+  if (!credential?.toJSON) throw new PasskeyError('This browser does not support passkeys. Try a current browser.');
   await post(mode + '/verify', credential.toJSON());
 }
 
-const join = document.querySelector('#join');
-const recover = document.querySelector('#recover');
-const message = document.querySelector('#message');
-const login = document.querySelector('#passkey-login');
-if (login) login.onclick = async () => {
-  try {
-    await passkey('login');
-    if (join) message.textContent = 'Signed in. Press Join to accept.';
-    else location.reload();
-  } catch { message.textContent = 'Could not sign in. Try again or ask the owner for a recovery link.'; }
-};
+function setupAccessPage() {
+  const join = document.querySelector('#join');
+  const recover = document.querySelector('#recover');
+  const message = document.querySelector('#message');
+  const login = document.querySelector('#passkey-login');
+  if (login) login.onclick = async () => {
+    try {
+      await passkey('login');
+      if (join) message.textContent = 'Signed in. Press Join to accept.';
+      else location.reload();
+    } catch (error) { message.textContent = passkeyMessage(error); }
+  };
 
-if (location.pathname.startsWith('/access/invite/') && !join) history.replaceState(null, '', location.pathname);
-if (join || recover) {
   const secret = location.hash.slice(1);
-  history.replaceState(null, '', location.pathname);
+  if (location.pathname.startsWith('/access/')) history.replaceState(null, '', location.pathname);
   const button = join || recover;
+  if (!button) return;
   button.onclick = async () => {
     button.disabled = true;
     let result;
     try {
       result = await post(location.pathname.slice('/access/'.length), {secret});
-    } catch {
-      message.textContent = 'Check your account and invitation. If the link expired, ask the owner for a new one.';
+    } catch (error) {
+      message.textContent = passkeyMessage(error) + ' Check your account and link.';
       button.disabled = false;
       return;
     }
-    if (result.created || recover) {
+    if (!result.created && !recover) return location.replace(result.next);
+
+    // The link has been consumed. From here on, only use the session cookie.
+    const link = document.createElement('a');
+    link.href = result.next;
+    link.textContent = 'Continue to Riff';
+    button.textContent = 'Try again';
+    button.onclick = async () => {
+      button.disabled = true;
+      message.textContent = 'Save a passkey for your next sign-in.';
       try {
-        message.textContent = 'Save a passkey for your next sign-in.';
         await passkey('register');
-      } catch {
-        message.textContent = 'Passkey not saved. You are signed in for this session. If you get locked out, ask the owner for a new link.';
-        const link = document.createElement('a');
-        link.href = result.next;
-        link.textContent = 'Continue to Riff';
+        location.replace(result.next);
+      } catch (error) {
+        message.textContent = passkeyMessage(error) + ' You are signed in for this session. You can add a passkey later from the home page. If you get locked out, ask the owner for a new link.';
         message.after(link);
-        return;
+        button.disabled = false;
       }
-    }
-    location.replace(result.next);
+    };
+    await button.onclick();
   };
 }
+
+setupAccessPage();

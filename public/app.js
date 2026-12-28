@@ -1,3 +1,4 @@
+import { watchAgent } from './agent-setup.js';
 import { html, render, useState, useEffect, useCallback, useRef } from '/vendor/htm-preact-3.1.1.module.js';
 
 const API = '/api';
@@ -209,15 +210,52 @@ function Toasts({ toasts }) {
   `;
 }
 
-async function usePasskey(mode) {
-  try {
-    const {passkey} = await import('/passkey.js');
-    await passkey(mode);
-    if (mode === 'login') location.reload();
-    else alert('Passkey saved.');
-  } catch {
-    alert('Passkey unavailable or cancelled. Try again in a current browser or ask the owner for a new link.');
+function PasskeyButton({ mode }) {
+  const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState(false);
+  const login = mode === 'login';
+  async function submit() {
+    setBusy(true);
+    setMessage('');
+    try {
+      const { passkey, passkeyMessage } = await import('/passkey.js');
+      try {
+        await passkey(mode);
+        if (login) location.reload();
+        else setMessage('Passkey saved.');
+      } catch (err) { setMessage(passkeyMessage(err)); }
+    } catch { setMessage('Could not load passkey support. Check your connection and try again.'); }
+    finally { setBusy(false); }
   }
+  return html`<div>
+    <button class=${login ? 'btn-primary' : 'btn-secondary btn-small'} disabled=${busy} onClick=${submit}>
+      ${login ? 'Sign in with passkey' : 'Add a passkey'}
+    </button>
+    <div role="status" class="passkey-status">${message}</div>
+  </div>`;
+}
+
+function AgentSetup({ email }) {
+  const [command, setCommand] = useState('');
+  const [notice, setNotice] = useState('');
+  const watcher = useRef(null);
+  useEffect(() => {
+    watcher.current = watchAgent(email, api, setCommand);
+    return watcher.current.stop;
+  }, [email]);
+  if (!command) return null;
+  async function copy() {
+    try { await navigator.clipboard.writeText(command); setNotice('Copied'); }
+    catch { setNotice('Select the command to copy it manually.'); }
+  }
+  return html`<aside class="agent-setup">
+    <button class="btn-icon" style="float:right" aria-label="Dismiss agent setup" onClick=${()=>watcher.current.dismiss()}>×</button>
+    <h3>Connect your agent</h3>
+    <p>Run this in your terminal and sign in with this browser.</p>
+    <div><code>${command}</code> <button class="btn-secondary btn-small" onClick=${copy}>Copy</button>
+      <span role="status">${notice}</span></div>
+    <p>Then ask your agent, “List my Riff specs and open the one I just joined.”</p>
+  </aside>`;
 }
 
 // Sign-In Screen
@@ -233,7 +271,7 @@ function SignInScreen({ onSignIn }) {
   const providers = _authConfig?.providers || [];
   return html`<div class="join-screen">
     <h2>Riff</h2>
-    ${_authConfig?.passkeys && html`<button class="btn-primary" onClick=${()=>usePasskey('login')}>Sign in with passkey</button>`}
+    ${_authConfig?.passkeys && html`<${PasskeyButton} mode="login" />`}
     ${providers.includes('google') && html`<a class="btn-primary" href="/oauth/google/start">Sign in with Google</a>`}
     ${providers.includes('github') && html`<a class="btn-primary" href="/oauth/github/start">Sign in with GitHub</a>`}
     ${!_authConfig?.passkeys && !providers.length && html`<p>Sign-in is not configured. Ask the server owner for access. Owners can reopen a session with the launcher’s --login option or run sudo riff owner-login over SSH.</p>`}
@@ -782,7 +820,7 @@ function SpecList({ participantName, user, onSelect, onSignOut, embedded }) {
             ${user.email && html`<${DmBadge} user=${user} />`}
             ${user.email && html`<a class="dm-badge" href="#/groups" onClick=${e => { e.preventDefault(); window.location.hash = '/groups'; }}>Groups</a>`}
 
-              ${_authConfig?.passkeys && html`<button class="btn-secondary btn-small" onClick=${()=>usePasskey('register')}>Add a passkey</button>`}
+              ${_authConfig?.passkeys && html`<${PasskeyButton} mode="register" />`}
           <button class="btn-secondary btn-small" onClick=${onSignOut}>Sign out</button>
           </div>
         </div>
@@ -977,6 +1015,7 @@ function SpecView({ specId, ownerEmail, participantName, onBack, initialDiscussi
     <div>
       <span class="back-link" onClick=${onBack}>${'\u2190'} Back</span>
       ${isFinalized && html`<div class="finalized-banner">Finalized by ${spec.meta.finalizedBy} on ${spec.meta.finalizedAt?.split('T')[0]}</div>`}
+      ${_authConfig?.passkeys && html`<${AgentSetup} email=${ownerEmail} />`}
       <div class="spec-view">
         <div class="spec-header">
           <h2>${spec.meta.title}</h2>
@@ -1836,12 +1875,12 @@ function DecisionFeed({ user, onSelectSpec, onSignOut }) {
           <span class="user-info">${user.name}</span>
           <button class="btn-icon" onClick=${() => setPrefsOpen(true)} title="Notification preferences">⚙</button>
           <button class="btn-secondary btn-small" onClick=${() => { window.location.hash = '/devices'; }}>Devices</button>
-            ${_authConfig?.passkeys && html`<button class="btn-secondary btn-small" onClick=${()=>usePasskey('register')}>Add a passkey</button>`}
+            ${_authConfig?.passkeys && html`<${PasskeyButton} mode="register" />`}
           <button class="btn-secondary btn-small" onClick=${onSignOut}>Sign out</button>
         </div>
       </div>
       <${NotificationPreferences} open=${prefsOpen} onClose=${() => setPrefsOpen(false)} />
-      <${CoworkConnectCard} />
+      ${_authConfig?.passkeys ? html`<${AgentSetup} email=${user.email} />` : html`<${CoworkConnectCard} />`}
       <div class="view-toggle">
         <button class="view-btn ${activeTab === 'decisions' ? 'active' : ''}" onClick=${() => setActiveTab('decisions')}>Decisions</button>
         <button class="view-btn ${activeTab === 'messages' ? 'active' : ''}" onClick=${() => setActiveTab('messages')}>Messages</button>
