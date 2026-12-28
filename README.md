@@ -79,6 +79,10 @@ Every security fix ships with a grep-pinned rail in `scripts/verify-fix-claims.s
 
 The web UI loads nothing from third-party servers. Its libraries and fonts are pinned in `public/vendor/`, with checksums that CI verifies.
 
+## Credits
+
+Riff was built by [Meheryar Tata](https://github.com/mtata55), [Prasanna Krishnamoorthy](https://github.com/Prasanna79) and [Vivek Khandelwal](https://www.linkedin.com/in/khandelwalvivek/).
+
 ## License
 
 MIT
