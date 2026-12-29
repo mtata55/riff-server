@@ -91,3 +91,8 @@ it('reports pending, failed and finished upgrades separately from reboot needs',
   expect(doctor(true,false,true)).toMatch(/finished.*Reboot needed.*04:00 server time/s);
   expect(doctor(true,false,true,false)).not.toContain('04:00');
 });
+
+it('checks setup, release integrity, switching and rollback without a live Docker host', () => {
+  const result = spawnSync('python3',['-IB',path.join(__dirname,'install_test.py')],{encoding:'utf8'});
+  expect(result.status,result.stderr).toBe(0);
+});

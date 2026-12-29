@@ -20,6 +20,8 @@ node selfhost/launch.mjs
 
 The experimental launcher sets up a 1 GB server with swap, a firewall, HTTPS and Riff. It asks for a DigitalOcean token and shows the live price before approval. Optionally add `--context NAME` to reuse a doctl login. Sign in as the owner through your browser and SSH. Invite teammates with private spec links and passkeys, or use `--provider-first` to start with Google. Read the [first sign-in and recovery instructions](selfhost/README.md#first-sign-in). Use `--destroy` to remove the installation.
 
+Until the first image release, the launcher builds Riff from source on your server. When a release is available, press Enter for **Prebuilt (faster)** to download the image GitHub built from this code. Choose **Build from source** to compile it yourself on the server, which takes a few minutes longer. Use `--install prebuilt` or `--install source` to skip that question. You can change modes later with `sudo riff switch prebuilt` or `sudo riff switch source`.
+
 See [`selfhost/README.md`](selfhost/README.md) for other servers, updates, backups and what the check covers.
 
 New accounts are invite-only. The admin email you give can always sign in; after that, messaging someone or adding them to a group or spec invites them.
@@ -65,7 +67,7 @@ Optional:
 
 ## Terminal invitations
 
-Self-hosted servers with invitation passkeys support terminal enrollment. Keep `RIFF_CLI_JOIN_ADVERTISE` unset until a compatible client is published. Setting it to `1` adds a private command to invitation results and a copy button on the invite page. The browser flow stays available.
+New self-hosted owner installs include a private `npx -y getriff@latest join '<link>'` command in invitation results and a copy button on the invite page. The browser flow stays available. On an existing server with invitation passkeys, add `RIFF_CLI_JOIN_ADVERTISE='1'` to `/etc/riff/riff.env` and rerun `sudo riff setup` to restart Riff with the new settings.
 
 Only the owner's invitation can create a new account. Existing users must sign in first. A new CLI device can open a one-minute browser sign-in until a passkey or SSO is added. Protect the device credentials. Anyone holding that access token could register the first passkey. See the [self-host guide](selfhost/README.md) for recovery and removal.
 

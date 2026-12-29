@@ -4,7 +4,8 @@
 #   riff doctor           check security and health; exits 1 if anything fails
 #   riff backup           save all data to /var/backups/riff
 #   riff restore FILE     replace all data with a backup
-#   riff update [REF]     back up, move to REF (default origin/main), roll back on failure
+#   riff update [REF]     update the installed mode and roll back on failure
+#   riff switch MODE      switch to prebuilt or source, keeping settings and data
 #   riff logs | status | audit | test-email | owner-login | enroll-owner
 #   riff recover-user EMAIL | remove-user EMAIL | approve-link PROVIDER EMAIL
 set -euo pipefail
@@ -21,7 +22,7 @@ compose() {
   local RIFF_IMAGE=riff-server:local
   if [ -f /etc/riff-image ]; then
     RIFF_IMAGE=$(cat /etc/riff-image)
-    [[ "$RIFF_IMAGE" =~ ^ghcr\.io/[a-z0-9._-]+/riff-server@sha256:[0-9a-f]{64}$ ]] || die "invalid pinned image"
+    [[ "$RIFF_IMAGE" =~ ^ghcr\.io/mtata55/riff-server@sha256:[0-9a-f]{64}$ ]] || die "invalid pinned image"
   fi
   export RIFF_IMAGE
   docker compose --env-file "$ENV_FILE" -f "$HERE/compose.yaml" "$@"
@@ -72,10 +73,17 @@ cmd_setup() {
   mode=$(setup_mode "${1:-}")
   link=$(setting RIFF_OWNER_LINK)
   local c domain email client_id client_secret allowed resend from priv pub tmp
-  for c in docker curl openssl git tar; do command -v "$c" >/dev/null || die "$c is not installed"; done
+  for c in docker curl openssl git tar python3; do command -v "$c" >/dev/null || die "$c is not installed"; done
   docker compose version >/dev/null 2>&1 || die "the Docker Compose plugin is not installed"
 
   [[ "$mode" =~ ^(google|github|owner)$ ]] || die "setup accepts google, github or owner"
+  local previous
+  previous=$(git -C "$REPO" rev-parse HEAD)
+  python3 -I "$HERE/install.py" prepare
+  if [ "$(git -C "$REPO" rev-parse HEAD)" != "$previous" ]; then
+    # Run the installer that shipped with this image before reading settings.
+    exec "$HERE/riff" setup "$mode" 9>&-
+  fi
   github_id=$(setting GITHUB_CLIENT_ID); github_secret=$(setting GITHUB_CLIENT_SECRET)
   client_id=$(setting GOOGLE_CLIENT_ID); client_secret=$(setting GOOGLE_CLIENT_SECRET)
   echo "Point your domain's DNS at this server before you continue."
@@ -150,6 +158,12 @@ RIFF_JWT_PUBLIC_KEY='$pub'
 RIFF_ADMIN_EMAIL='$email'
 RIFF_SELF_SIGNUP='false'
 RIFF_INVITE_PASSKEYS='1'
+EOF
+  # On reruns the operator settings below preserve both explicit values and absence.
+  if [ "$owner" = 1 ] && [ ! -e "$ENV_FILE" ]; then
+    echo "RIFF_CLI_JOIN_ADVERTISE='1'" >> "$tmp"
+  fi
+  cat >> "$tmp" <<EOF
 RIFF_SETUP_MODE='$mode'
 RIFF_OWNER_SETUP='$owner'
 RIFF_OWNER_LINK='$link'
@@ -172,6 +186,7 @@ EOF
   if [ -f /etc/riff-image ]; then
     compose up -d --no-build --wait || die "Could not start the pinned release"
   else
+    python3 -I "$HERE/install.py" repair
     echo "Building and starting Riff. The first build takes a few minutes."
     compose up -d --build --wait || die "Riff did not start. See: sudo riff logs"
   fi
@@ -232,6 +247,7 @@ cmd_backup() {
   mv "$file.part" "$file"
   # Only our own files, newest kept.
   find "$BACKUP_DIR" -maxdepth 1 -name 'riff-*.tgz' | sort -r | tail -n +$((KEEP_BACKUPS + 1)) | xargs -r rm -f --
+  LAST_BACKUP=$file
   echo "Backed up to $file"
 }
 
@@ -260,8 +276,12 @@ cmd_restore() {
 }
 
 cmd_update() {
-  [ ! -f /etc/riff-image ] || die "Pinned image installation. Update installer and image together."
   need_setup
+  if [ -f /etc/riff-image ]; then
+    [ "$#" = 0 ] || die "Prebuilt updates use the published release. Use riff switch source for a custom ref."
+    python3 -I "$HERE/install.py" change update
+    return
+  fi
   local ref=${1:-origin/main} previous target
   cd "$REPO"
   [ -z "$(git status --porcelain)" ] || die "$REPO has local changes; not updating over them"
@@ -271,13 +291,16 @@ cmd_update() {
   [ "$previous" != "$target" ] || { echo "Already up to date."; return 0; }
   git --no-pager log --oneline "$previous..$target"
   cmd_backup
-  git checkout -q --detach "$target"
+  python3 -I "$HERE/install.py" repair
+  (umask 022 && git checkout -q --detach "$target")
   if compose up -d --build --wait; then
     "$HERE/riff" doctor
   else
+    compose logs --tail 20 riff >&2 || true
     echo "The new version did not start. Going back to $previous." >&2
-    git checkout -q --detach "$previous"
-    compose up -d --build --wait
+    if ! (umask 022 && git checkout -q --detach "$previous") || ! compose up -d --build --wait; then
+      die "Rollback failed. Riff is down. Fix the error and retry with sudo riff setup. Backup: $LAST_BACKUP"
+    fi
     die "update failed; the previous version is running again"
   fi
 }
@@ -298,6 +321,12 @@ google_client_works() {
 contained() {
   local id; id=$(compose ps -q "$1"); [ -n "$id" ] || return 1
   [ "$(docker inspect "$id" --format '{{.HostConfig.ReadonlyRootfs}} {{.HostConfig.Privileged}} {{.HostConfig.CapDrop}} {{.HostConfig.SecurityOpt}}')" = "true false [ALL] [no-new-privileges:true]" ]
+}
+running_pin_matches() {
+  local expected actual
+  expected=$(docker image inspect --format '{{.Id}}' "$(cat /etc/riff-image)") || return 1
+  actual=$(docker inspect --format '{{.Image}}' "$(compose ps -q riff)") || return 1
+  [ -n "$expected" ] && [ "$actual" = "$expected" ]
 }
 not_root() { [ "$(compose exec -T riff id -u)" != 0 ]; }
 recent_backup() { [ -n "$(find "$BACKUP_DIR" -name 'riff-*.tgz' -mtime -2 | head -1)" ]; }
@@ -329,9 +358,13 @@ cmd_doctor() {
   local url domain exposed code
   domain=$(setting RIFF_DOMAIN); url="https://$domain"
   echo "Checking $url"
+  python3 -I "$HERE/install.py" describe
   upgrade_status
 
   check "Settings file is readable only by root" test "$(stat -c '%a %u' "$ENV_FILE")" = "600 0"
+  if [ -f /etc/riff-image ]; then
+    check "Running container matches the pinned image" running_pin_matches
+  fi
   check "Riff container is locked down" contained riff
   check "Web proxy container is locked down" contained caddy
   check "Riff does not run as root" not_root
@@ -444,10 +477,21 @@ manage_user() {
 
 main() {
   local command=${1:-help}; shift || true
-  if [ "$command" = help ]; then sed -n '2,9p' "$HERE/riff" | sed 's/^# \{0,1\}//'; return; fi
+  if [ "$command" = help ]; then sed -n '2,10p' "$HERE/riff" | sed 's/^# \{0,1\}//'; return; fi
   [ "$(uname)" = Linux ] || die "this runs on Linux servers"
   [ "$(id -u)" = 0 ] || die "run it with sudo"
   case $command in
+    setup | update | switch)
+      exec 9>/run/riff-install.lock
+      flock -n 9 || die "Another installation change is running."
+      ;;
+  esac
+  case $command in
+    switch)
+      need_setup
+      [ "$#" = 1 ] && [[ "$1" =~ ^(prebuilt|source)$ ]] || die "usage: riff switch prebuilt|source"
+      python3 -I "$HERE/install.py" change "$1"
+      ;;
     setup | doctor | backup | restore | update) "cmd_$command" "$@" ;;
     recover-user | remove-user | approve-link) manage_user "$command" "$@" ;;
     logs) need_setup; compose logs --tail 200 "$@" ;;

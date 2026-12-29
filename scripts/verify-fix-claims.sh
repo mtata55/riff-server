@@ -276,4 +276,28 @@ grep -Fq 'req.headers.origin !== undefined' "$cli" || fail "CLI rejects browser 
 grep -Fq 'req.headers.origin !== process.env.RIFF_BASE_URL' src/auth/passkey.ts || fail "browser origin check missing"
 grep -Fq '!user.passkeys?.length && !user.providers.length' "$cli" || fail "CLI web enrollment must stop after login setup"
 grep -Fq 'delete u.webLink' "$cli" || fail "browser link must be consumed"
+grep -Fq 'if [ "$owner" = 1 ] && [ ! -e "$ENV_FILE" ]; then' selfhost/riff || fail "Join advertising must default on only for new owner installs"
+grep -Fq 'env_file: [/etc/riff/riff.env]' selfhost/compose.yaml || fail "Compose must pass the operator settings to Riff"
+grep -Fq 'if (prior) return prior.specId;' selfhost/starter.mjs || fail "never modify an existing starter on retry"
+grep -Fq 'stripVTControlCharacters(value)' selfhost/starter.mjs || fail "clean the starter question before sharing it"
+# A release selects one immutable checkout and one registry digest.
+grep -Fq 'DIGEST = r"sha256:[0-9a-f]{64}"' selfhost/install.py || fail "release digest validation missing"
+grep -Fq 'REPOSITORY + "@" + record["digest"]' selfhost/install.py || fail "image must be addressed by digest"
+grep -Fq 'image in (data.get("RepoDigests") or [])' selfhost/install.py || fail "pulled digest not checked"
+grep -Fq 'labels.get("org.opencontainers.image.revision") == commit' selfhost/install.py || fail "image must match checkout"
+# Old installers supply 0600 files. Check the runtime layer and real Git modes
+# on both checkout paths, including files Git leaves untouched during rollback.
+grep -Fxq 'RUN chmod -R a+rX package*.json dist public' Dockerfile || fail "runtime files must be readable by node"
+python3 -IB test/selfhost/install_test.py -b Permissions Installer.test_missing_pin_must_still_match \
+  Installer.test_missing_pin_restored_except_during_doctor || fail "checkout permissions or pinned recovery changed"
+# A bad start or wrong running image must roll back. Host checks must not.
+python3 -IB test/selfhost/install_test.py -b Installer.test_start_or_image_failure_restores_pair \
+  Installer.test_doctor_failure_keeps_change || fail "installer rollback boundary changed"
+grep -Fq 'riff-server@sha256:[0-9a-f]{64}$' selfhost/riff || fail "Compose image pin guard missing"
+grep -Fq 'pull_policy: never' selfhost/compose.yaml || fail "Compose must not pull a floating image"
+grep -Fq 'subject-digest: ${{ steps.image.outputs.digest }}' .github/workflows/selfhost.yml || fail "image provenance missing"
+if grep -En 'riff-server:(latest|main|v?[0-9])|ghcr\.io/[^ ]*riff-server:' selfhost/{install.py,riff,release.mjs,pack.mjs,digitalocean.yaml,compose.yaml}; then
+  fail "no registry tags in the installer"
+fi
+node --input-type=module -e "import {readRelease} from './selfhost/release.mjs'; readRelease()" || fail "invalid release metadata"
 echo "verify-fix-claims: OK"
