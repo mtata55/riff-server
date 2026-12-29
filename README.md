@@ -65,7 +65,7 @@ Optional:
 
 ## Terminal invitations
 
-Self-hosted servers with invitation passkeys support terminal enrollment. Keep `RIFF_CLI_JOIN_ADVERTISE` unset until a compatible client is published. Setting it to `1` adds a private command to invitation results and a copy button on the invite page. The browser flow stays available.
+New self-hosted owner installs include a private `npx -y getriff@latest join '<link>'` command in invitation results and a copy button on the invite page. The browser flow stays available. On an existing server with invitation passkeys, add `RIFF_CLI_JOIN_ADVERTISE='1'` to `/etc/riff/riff.env` and rerun `sudo riff setup` to restart Riff with the new settings.
 
 Only the owner's invitation can create a new account. Existing users must sign in first. A new CLI device can open a one-minute browser sign-in until a passkey or SSO is added. Protect the device credentials. Anyone holding that access token could register the first passkey. See the [self-host guide](selfhost/README.md) for recovery and removal.
 

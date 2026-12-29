@@ -27,7 +27,7 @@ Agent login and the optional starter use `npx` to run the Riff client.
 
 1. Confirm your own email twice. Use the primary address you control at your future sign-in provider.
 2. After the external checks pass, the launcher opens your default browser and waits for sign-in. Check the server address. On Linux this uses Python 3 with PyGObject and Gio. If the browser cannot open, leave the launcher running. In a second private terminal run the SSH command it displays and open the resulting link. The launcher waits up to three minutes for sign-in.
-3. Accept agent login to use the same browser session. Enter a title to create a private starter, or press Enter to skip. The launcher checks the local MCP proxy. A running agent may need a restart to discover new tools.
+3. Accept agent login to use the same browser session. Enter a title to create a private starter, or press Enter to skip. With a title, you can also enter a question for your team. Riff puts it under **Decision** and opens a discussion. Press Enter to keep the template without a discussion. If the launcher cannot confirm the discussion, check the saved spec before posting again. The launcher checks the local MCP proxy. A running agent may need a restart to discover new tools.
 4. Run `node selfhost/launch.mjs --status` for read-only checks. If an optional local step fails, the launcher exits with an error. The server is running and its management details appear above the error. Check for an existing spec before retrying. If the login step alone failed, retry `npx getriff login DOMAIN` in the signed-in browser.
 
 ### Returning to the browser
@@ -44,9 +44,13 @@ Alternatively, in a private interactive SSH session on the server, run `sudo rif
 
 New installations enable `RIFF_INVITE_PASSKEYS=1` through `sudo riff setup`. Rerun setup on an upgraded installation to enable it. Use a stable HTTPS hostname. Passkeys are tied to it.
 
-As the owner, ask your agent to invite each teammate to your spec and return the private `inviteUrl`. You can also use **Share a sign-in link** in the spec. Deliver the link privately to the right person. **Anyone holding it can claim the new account and its email-based access.** You are vouching for that address. Riff does not verify the mailbox. Only owners can invite new accounts. Other spec creators can invite existing users.
+New owner installs show a private Join command by default. Existing installations keep their current setting. To enable it on a server with invitation passkeys, add `RIFF_CLI_JOIN_ADVERTISE='1'` to `/etc/riff/riff.env` and rerun `sudo riff setup` to restart Riff with the updated environment.
 
-Links work once for 48 hours. The recipient checks the inviter, spec and address, clicks **Join**, saves a passkey in a current browser and opens the spec. Run `npx getriff login DOMAIN` with that same browser. Returning users sign in first and click **Join** to accept. Any signed-in user, including the owner, can choose **Add a passkey**. **Revoke link** leaves existing membership intact.
+As the owner, ask your agent to invite each teammate to your spec and return the private Join command or `inviteUrl`. You can also use **Share a sign-in link** in the spec. Deliver the link privately to the right person. **Anyone holding it can claim the new account and its email-based access.** You are vouching for that address. Riff does not verify the mailbox. Only owners can invite new accounts. Other spec creators can invite existing users.
+
+Links work once for 48 hours. Teammates can run `npx -y getriff@latest join '<link>'` with Node 22+ on macOS or Linux. For private paste, omit the link and enter it at the hidden prompt to keep it out of shell history. Check the server and invited address before accepting. Join connects local agents and offers to open the spec in Claude Code or Codex.
+
+In the browser, the recipient checks the inviter, spec and address, clicks **Join**, saves a passkey in a current browser and opens the spec. Run `npx getriff login DOMAIN` with that same browser. Returning users sign in first and click **Join** to accept. Any signed-in user, including the owner, can choose **Add a passkey**. **Revoke link** leaves existing membership intact.
 
 From a private SSH terminal, use `sudo riff recover-user EMAIL` for a locked-out teammate. Redeeming the 15-minute link signs out old sessions and agents and clears old passkeys. Use `sudo riff remove-user EMAIL` to permanently disable access and invalidate unused links while keeping history. For owner recovery use `sudo riff owner-login`.
 

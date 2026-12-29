@@ -492,7 +492,8 @@ ${context ? 'Cloud context: ' + context : 'Revoke the DigitalOcean token now if 
         stage = 'Starter setup';
         const title = (await prompt.ask('Create a private starter spec? Enter a title, or press Enter to skip')).trim();
         if (title.length > 200) throw new Stop('Title too long. Create the spec in your agent instead.');
-        const id = await (deps.withProxy ?? withProxy)(domain, call => starter(call, title, ownerEmail));
+        const question = title ? await prompt.ask("What do you want your team's view on? (Enter to skip)") : '';
+        const id = await (deps.withProxy ?? withProxy)(domain, call => starter(call, title, ownerEmail, question, log));
         progress('The local MCP proxy can list specs. Restart your agent if it has not discovered this server.');
         if (id) log(`Open your spec: https://${domain}/#/spec/${encodeURIComponent(id)}`);
       } catch (err) {

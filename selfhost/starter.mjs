@@ -1,3 +1,4 @@
+import { stripVTControlCharacters } from 'node:util';
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 
@@ -66,7 +67,13 @@ export async function withProxy(domain, work) {
   }
 }
 
-export async function starter(call, title, owner) {
+// Keep the decision on one line and within open_discussion's topic limit.
+function cleanQuestion(value) {
+  return stripVTControlCharacters(value).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, ' ')
+    .trim().slice(0, 500).replace(/[\uD800-\uDBFF]$/, '').trimEnd();
+}
+
+export async function starter(call, title, owner, question = '', log = console.warn) {
   const { specs } = await call('list_specs');
   if (!title) return;
   const description = 'A private starting point for our first decision.';
@@ -75,9 +82,19 @@ export async function starter(call, title, owner) {
   if (prior) return prior.specId;
   const { specId, meta } = await call('create_spec', {title,description});
   if (!specId || meta.createdByEmail !== owner || meta.participants.length !== 1) throw new Error('Unexpected owner or membership. Check the new spec before continuing.');
-  const content = '# ' + title + '\n\n## Decision\nWhat should we decide together?\n\n## Options\n- First approach\n- Alternative\n\n## Next step\nInvite a teammate to challenge one assumption.';
+  const decision = cleanQuestion(question);
+  const content = '# ' + title + '\n\n## Decision\n' + (decision || 'What should we decide together?') + '\n\n## Options\n- First approach\n- Alternative\n\n## Next step\nInvite a teammate to challenge one assumption.';
   await call('upload_spec', {content,expectedVersion:0,message:'Start the discussion'});
   const read = await call('get_spec');
   if (read.meta?.specId !== specId || read.content !== content) throw new Error('Could not verify the first spec.');
+  if (decision) {
+    try {
+      const { discussion } = await call('open_discussion', {topic:decision, body:decision, heading:'## Decision'});
+      if (discussion?.status !== 'open') throw new Error('Discussion not confirmed.');
+    } catch {
+      // A lost response can mean the discussion already exists. Never post twice.
+      log('Your starter spec was saved, but Riff could not confirm that the discussion opened. Check the spec before posting the question again.');
+    }
+  }
   return specId;
 }

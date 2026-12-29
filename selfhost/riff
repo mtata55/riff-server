@@ -150,6 +150,12 @@ RIFF_JWT_PUBLIC_KEY='$pub'
 RIFF_ADMIN_EMAIL='$email'
 RIFF_SELF_SIGNUP='false'
 RIFF_INVITE_PASSKEYS='1'
+EOF
+  # On reruns the operator settings below preserve both explicit values and absence.
+  if [ "$owner" = 1 ] && [ ! -e "$ENV_FILE" ]; then
+    echo "RIFF_CLI_JOIN_ADVERTISE='1'" >> "$tmp"
+  fi
+  cat >> "$tmp" <<EOF
 RIFF_SETUP_MODE='$mode'
 RIFF_OWNER_SETUP='$owner'
 RIFF_OWNER_LINK='$link'

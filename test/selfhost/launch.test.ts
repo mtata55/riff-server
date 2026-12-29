@@ -194,6 +194,7 @@ it('approves an owner browser over stdin after checks and offers agent login', a
 
   const result = await launch(cloud, ['--owner'], ['y','owner@example.com','owner@example.com','yes',''], {deps:{withProxy:async (_domain:string, work:any) => work(async () => ({specs:[]}))}});
   expect(result.code).toBe(0);
+  expect(result.out).not.toContain("What do you want your team's view on?");
   const opener = result.commands.find(c => /^(osascript|python3) /.test(c.line))!;
   const secret = opener.input!.match(/#([0-9a-f]{64})/)![1];
   expect(result.commands.find(c => c.line.endsWith('riff enroll-owner --stdin'))?.input)
@@ -262,7 +263,69 @@ it('reads the starter spec back and never overwrites it on repeat', async () => 
   };
   expect(await starter(call,'Plan',owner)).toBe('first');
   expect(await starter(call,'Plan',owner)).toBe('first');
+  expect(content).toContain('## Decision\nWhat should we decide together?');
   expect(calls).toEqual(['list_specs','create_spec','upload_spec','get_spec','list_specs']);
+});
+
+it.each([false, true])('posts the cleaned starter decision only once, even after a lost response (%s)', async lost => {
+  const {starter} = await import('../../selfhost/starter.mjs');
+  const owner = 'owner@example.com';
+  const question = '\x1b[31mWhich?\x1b[0m\n\u202e' + 'a'.repeat(491) + '😀extra';
+  const expected = 'Which? ' + 'a'.repeat(491) + '😀';
+  let meta: any;
+  let content = '';
+  const posted: unknown[] = [];
+  const call = async (name: string, args: any) => {
+    if (name === 'list_specs') return {specs:meta ? [meta] : []};
+    if (name === 'create_spec') {
+      meta = {...args,specId:'first',createdByEmail:owner,participants:[{email:owner}]};
+      return {specId:meta.specId,meta};
+    }
+    if (name === 'upload_spec') { content = args.content; return {}; }
+    if (name === 'get_spec') return {meta,content};
+    if (name === 'open_discussion') {
+      posted.push(args);
+      if (lost) throw new Error('private proxy details');
+      return {discussion:{status:'open'}};
+    }
+    throw new Error('Unexpected tool');
+  };
+  const result = await launch(fakeCloud(), [], ['y',owner,owner,'yes','Plan',question], {
+    deps:{withProxy:async (_domain:string,work:any) => work(call)},
+  });
+  expect(result.code).toBe(0);
+  expect(result.out).toContain("What do you want your team's view on? (Enter to skip)");
+  expect(result.out).toContain('/#/spec/first');
+  expect(result.out.includes('could not confirm that the discussion opened')).toBe(lost);
+  expect(result.out).not.toContain('private proxy details');
+  expect(content).toContain('## Decision\n'+expected+'\n\n## Options');
+  expect(await starter(call,'Plan',owner,question)).toBe('first');
+  expect(posted).toEqual([{topic:expected,body:expected,heading:'## Decision'}]);
+});
+
+describe('Join advertising in riff setup', () => {
+  // Run the actual environment writer without invoking Docker or touching /etc.
+  const script = fs.readFileSync(path.join(__dirname,'../../selfhost/riff'),'utf8');
+  const writer = script.slice(script.indexOf('  tmp=$(mktemp "$ENV_FILE.'),script.indexOf('  if [ -f /etc/riff-image ]; then',script.indexOf('cmd_setup() {')));
+  function write(owner: boolean) {
+    const file = path.join(home,'riff.env');
+    execFileSync('bash',['-ec',writer],{env:{PATH:process.env.PATH, ENV_FILE:file, owner:owner?'1':'0', mode:owner?'owner':'google'}});
+    return fs.readFileSync(file,'utf8');
+  }
+  const setting = "RIFF_CLI_JOIN_ADVERTISE='1'";
+  it('enables new owner installs and retains a single setting on rerun and provider change', () => {
+    expect(write(true)).toContain("RIFF_INVITE_PASSKEYS='1'\n"+setting);
+    expect(write(true).split(setting)).toHaveLength(2);
+    expect(write(false).split(setting)).toHaveLength(2);
+  });
+  it('leaves provider-first installs, old owner installs and explicit opt-outs alone', () => {
+    expect(write(false)).not.toContain('RIFF_CLI_JOIN_ADVERTISE');
+    const file = path.join(home,'riff.env');
+    fs.writeFileSync(file,"RIFF_OWNER_SETUP='1'\n");
+    expect(write(true)).not.toContain('RIFF_CLI_JOIN_ADVERTISE');
+    fs.appendFileSync(file,"RIFF_CLI_JOIN_ADVERTISE='0'\n");
+    expect(write(true).match(/^RIFF_CLI_JOIN_ADVERTISE=.*$/gm)).toEqual(["RIFF_CLI_JOIN_ADVERTISE='0'"]);
+  });
 });
 
 describe('provider selection for riff setup', () => {
@@ -300,7 +363,7 @@ it('does not treat an opened browser as a successful sign-in', async () => {
 });
 
 it.each(['login', 'starter'])('keeps connection and management details on %s failure', async stage => {
-  const result = await launch(fakeCloud(), ['--owner'], ['y','owner@example.com','owner@example.com','yes','Plan'], {
+  const result = await launch(fakeCloud(), ['--owner'], ['y','owner@example.com','owner@example.com','yes','Plan',''], {
     loginCode: stage === 'login' ? 1 : 0,
     deps: {withProxy: async () => {throw new Error('failed proxy');}},
   });

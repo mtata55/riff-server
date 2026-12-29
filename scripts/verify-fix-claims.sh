@@ -276,4 +276,8 @@ grep -Fq 'req.headers.origin !== undefined' "$cli" || fail "CLI rejects browser 
 grep -Fq 'req.headers.origin !== process.env.RIFF_BASE_URL' src/auth/passkey.ts || fail "browser origin check missing"
 grep -Fq '!user.passkeys?.length && !user.providers.length' "$cli" || fail "CLI web enrollment must stop after login setup"
 grep -Fq 'delete u.webLink' "$cli" || fail "browser link must be consumed"
+grep -Fq 'if [ "$owner" = 1 ] && [ ! -e "$ENV_FILE" ]; then' selfhost/riff || fail "Join advertising must default on only for new owner installs"
+grep -Fq 'env_file: [/etc/riff/riff.env]' selfhost/compose.yaml || fail "Compose must pass the operator settings to Riff"
+grep -Fq 'if (prior) return prior.specId;' selfhost/starter.mjs || fail "never modify an existing starter on retry"
+grep -Fq 'stripVTControlCharacters(value)' selfhost/starter.mjs || fail "clean the starter question before sharing it"
 echo "verify-fix-claims: OK"
