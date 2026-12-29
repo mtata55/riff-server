@@ -75,7 +75,9 @@ Run `sudo riff update` to update in the current mode. Source installations build
 
 To change modes, use `sudo riff switch prebuilt` for the published release or `sudo riff switch source` to build the currently installed commit. Switching keeps your settings and data. Check the result with `sudo riff doctor`. A source checkout can contain changes made after the last image release. Check the release commit before switching back to a prebuilt image.
 
-Updates and switches back up the data before changing the installation. A prebuilt update downloads and checks the new image while the current server is still running. A failed download leaves the old installation in place. If startup or the health check fails during a prebuilt update or a switch, Riff restores the previous checkout and image. Rollback does not restore data from the backup.
+Updates and switches back up the data before changing the installation. Riff announces the image version before downloading it. This can take a minute. A prebuilt update downloads and checks the new image while the current server is still running. A failed download leaves the old installation in place. During a prebuilt update or a switch, Riff restores the previous checkout and image if Compose cannot start healthy services or Riff cannot confirm the running container uses the expected image. Rollback does not restore data from the backup.
+
+Once those checks pass, the change stays in place. Riff runs `riff doctor` and shows its results. If doctor fails, the command exits with a nonzero status even though the change succeeded. Fix the checks marked `FAIL` and run `sudo riff doctor` again.
 
 ## Publishing a self-host release
 

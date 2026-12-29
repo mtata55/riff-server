@@ -285,6 +285,9 @@ grep -Fq 'DIGEST = r"sha256:[0-9a-f]{64}"' selfhost/install.py || fail "release 
 grep -Fq 'REPOSITORY + "@" + record["digest"]' selfhost/install.py || fail "image must be addressed by digest"
 grep -Fq 'image in (data.get("RepoDigests") or [])' selfhost/install.py || fail "pulled digest not checked"
 grep -Fq 'labels.get("org.opencontainers.image.revision") == commit' selfhost/install.py || fail "image must match checkout"
+# A bad start or wrong running image must roll back. Host checks must not.
+python3 -IB test/selfhost/install_test.py -b Installer.test_start_or_image_failure_restores_pair \
+  Installer.test_doctor_failure_keeps_change || fail "installer rollback boundary changed"
 grep -Fq 'riff-server@sha256:[0-9a-f]{64}$' selfhost/riff || fail "Compose image pin guard missing"
 grep -Fq 'pull_policy: never' selfhost/compose.yaml || fail "Compose must not pull a floating image"
 grep -Fq 'subject-digest: ${{ steps.image.outputs.digest }}' .github/workflows/selfhost.yml || fail "image provenance missing"

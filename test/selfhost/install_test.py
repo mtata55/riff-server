@@ -65,16 +65,22 @@ class Installer(unittest.TestCase):
             return ok()
         if args[0] == ops.RIFF:
             self.events.append(args[1])
-            if args[1]=='doctor' and self.failure=='health':
-                fail('unhealthy')
+            if args[1]=='doctor' and self.failure=='doctor':
+                print('  FAIL  Automatic updates disabled')
+                fail('doctor')
             return ok()
         if args[:2] == ('docker','pull'):
+            self.assertEqual(kwargs['stdout'], subprocess.PIPE)
+            self.assertEqual(kwargs['stderr'], subprocess.STDOUT)
             self.events.append('pull')
             self.assertEqual(args[-1],image(new))
             if self.failure in ('unreachable','digest mismatch'):
                 fail(self.failure)
             return ok('Digest: '+(old if self.failure=='reported' else new)['digest'])
         if args[:3] == ('docker','image','inspect'):
+            if args[3:5] == ('--format', '{{.Id}}'):
+                self.assertEqual(args[-1], ops.installed() or 'riff-server:local')
+                return ok('expected-id')
             row = old if args[-1]==image(old) else new
             labels = {'org.opencontainers.image.revision':row['commit'],
                       'org.opencontainers.image.version':row['version']}
@@ -82,11 +88,20 @@ class Installer(unittest.TestCase):
                 labels['org.opencontainers.image.revision']='bad'
             return ok(json.dumps([{'RepoDigests':[] if self.failure=='inspect' else [image(row)],
                                    'Config':{'Labels':labels}}]))
+        if args[:2] == ('docker','inspect'):
+            self.assertEqual(args[2:], ('--format','{{.Image}}','container-id'))
+            if self.failure == 'wrong-image' and self.head == new['commit']:
+                return ok('different-id')
+            return ok('expected-id')
         self.assertEqual(args[:2],('docker','compose'))
+        if args[-3:] == ('ps','-q','riff'):
+            return ok('container-id')
         self.assertIn('--wait',args)
         self.assertEqual(kwargs['env']['RIFF_IMAGE'],ops.installed() or 'riff-server:local')
         self.assertIn('--no-build' if ops.installed() else '--build',args)
         self.events.append(('up',self.head,ops.installed()))
+        if self.failure == 'start' and self.head == new['commit']:
+            fail('unhealthy')
         return ok()
 
     def existing(self):
@@ -167,13 +182,41 @@ class Installer(unittest.TestCase):
         self.assertEqual(self.events,['backup','pull'])
         self.assertEqual(ops.installed(),image(old))
 
-    def test_health_failure_restores_pair(self):
+    def test_pull_notice_before_download(self):
+        with patch('builtins.print', side_effect=lambda msg, **kw: self.events.append((msg, kw))):
+            ops.pull(new, 'HEAD', allow_source=False)
+        notice, pull = self.events
+        self.assertEqual(pull, 'pull')
+        self.assertIn(new['version'], notice[0])
+        self.assertIn('can take a minute', notice[0])
+        self.assertTrue(notice[1]['flush'])
+
+    def test_doctor_failure_keeps_change(self):
         self.existing()
-        self.failure='health'
-        with self.assertRaisesRegex(ValueError,'previous installation'):
-            ops.change('update')
-        self.assertEqual(self.events[-1],('up',old['commit'],image(old)))
-        self.assertEqual(ops.installed(),image(old))
+        self.failure = 'doctor'
+        for mode in ('update', 'source', 'prebuilt'):
+            with self.subTest(mode=mode), patch('sys.stdout', new_callable=io.StringIO) as out, \
+                    patch('sys.stderr', new_callable=io.StringIO) as err:
+                self.events.clear()
+                with self.assertRaises(SystemExit) as exit_status:
+                    ops.change(mode)
+                self.assertEqual(exit_status.exception.code, 1)
+                self.assertIn('FAIL  Automatic updates disabled', out.getvalue())
+                self.assertIn('succeeded', err.getvalue())
+                self.assertEqual(self.events.count('checkout'), 1)
+                self.assertEqual(self.head, new['commit'])
+                self.assertEqual(ops.installed(), None if mode == 'source' else image(new))
+
+    def test_start_or_image_failure_restores_pair(self):
+        self.existing()
+        for self.failure in ('start', 'wrong-image'):
+            with self.subTest(failure=self.failure):
+                self.events.clear()
+                with self.assertRaisesRegex(ValueError, 'previous installation'):
+                    ops.change('update')
+                self.assertNotIn('doctor', self.events)
+                self.assertEqual(self.events[-1], ('up', old['commit'], image(old)))
+                self.assertEqual(ops.installed(), image(old))
 
     def test_switch_preserves_settings(self):
         self.existing()

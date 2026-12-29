@@ -93,6 +93,7 @@ def verify(image, commit, expected_version):
 
 def pull(record, ref, allow_source):
     image = validate_target(record, ref)
+    print(f"Downloading the prebuilt Riff {record['version']} image from GitHub. This can take a minute.", flush=True)
     try:
         result = run("docker", "pull", image, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     except subprocess.CalledProcessError as exc:
@@ -170,9 +171,17 @@ def describe():
 
 
 def start(image):
-    run("docker", "compose", "--env-file", ENV, "-f", ROOT / "selfhost/compose.yaml",
-        "up", "-d", "--no-build" if image else "--build", "--wait",
-        env={**os.environ, "RIFF_IMAGE": image or "riff-server:local"})
+    reference = image or "riff-server:local"
+    env = {**os.environ, "RIFF_IMAGE": reference}
+    compose = ("docker", "compose", "--env-file", ENV, "-f", ROOT / "selfhost/compose.yaml")
+    run(*compose, "up", "-d", "--no-build" if image else "--build", "--wait", env=env)
+    container = run(*compose, "ps", "-q", "riff", env=env, stdout=subprocess.PIPE).stdout.strip()
+    check(container, "No running Riff container found.")
+    expected = run("docker", "image", "inspect", "--format", "{{.Id}}", reference,
+                   stdout=subprocess.PIPE).stdout.strip()
+    actual = run("docker", "inspect", "--format", "{{.Image}}", container,
+                 stdout=subprocess.PIPE).stdout.strip()
+    check(expected and actual == expected, "Running container does not match the expected Riff image.")
 
 
 def change(mode):
@@ -220,13 +229,26 @@ def change(mode):
         git("checkout", "-q", "--detach", target)
         set_image(image)
         start(image)
-        run(RIFF, "doctor")
     except (Exception, KeyboardInterrupt) as exc:
+        if isinstance(exc, ValueError):
+            print(exc, file=sys.stderr)
         print(f"Change failed. Restoring the previous checkout and image at {previous}.", file=sys.stderr)
         git("checkout", "-q", "--detach", previous)
         set_image(old)
         start(old)
         raise ValueError("Change failed. The previous installation is running again.") from exc
+
+    # Host and provider checks can fail independently of the new installation.
+    action = "update" if mode == "update" else f"switch to {mode}"
+    print(f"Riff {action} succeeded. Running riff doctor.", flush=True)
+    try:
+        run(RIFF, "doctor")
+    except (subprocess.CalledProcessError, OSError) as exc:
+        if isinstance(exc, OSError):
+            print(f"Could not run riff doctor: {exc}", file=sys.stderr)
+        print(f"Riff {action} succeeded and remains in place. "
+              "Address the FAIL items or errors above, then run sudo riff doctor again.", file=sys.stderr)
+        raise SystemExit(1) from exc
 
 
 if __name__ == "__main__":
