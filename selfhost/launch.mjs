@@ -488,7 +488,7 @@ ${context ? 'Cloud context: ' + context : 'Revoke the DigitalOcean token now if 
     if (state.owner && /^y(es)?$/i.test(await prompt.ask('Connect your local agents now? (y/n)'))) {
       let stage = 'Agent login';
       try {
-        if (await runFn('npx', ['-y', 'getriff@1.1.12', 'login', domain])) throw new Stop(`Retry with npx getriff login ${domain}`);
+        if (await runFn('npx', ['-y', 'getriff@1.2.0', 'login', domain])) throw new Stop(`Retry with npx getriff login ${domain}`);
         stage = 'Starter setup';
         const title = (await prompt.ask('Create a private starter spec? Enter a title, or press Enter to skip')).trim();
         if (title.length > 200) throw new Stop('Title too long. Create the spec in your agent instead.');

@@ -10,7 +10,7 @@ export async function withProxy(domain, work) {
   for (const key of ['HOME', 'PATH', 'USER', 'LOGNAME', 'SHELL', 'TMPDIR', 'LANG']) {
     if (process.env[key]) env[key] = process.env[key];
   }
-  const child = spawn('npx', ['-y', 'getriff@1.1.12', 'proxy', 'https://' + domain], {
+  const child = spawn('npx', ['-y', 'getriff@1.2.0', 'proxy', 'https://' + domain], {
     env, stdio: ['pipe', 'pipe', 'inherit'],
   });
   const lines = createInterface({ input: child.stdout });
