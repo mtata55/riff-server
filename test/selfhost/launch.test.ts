@@ -71,13 +71,14 @@ function launch(cloud: ReturnType<typeof fakeCloud>, args: string[], given: stri
   const commands: { line: string; input?: string }[] = [];
   const setupCodes = over.setupCodes ?? [];
   const done = main(args, {
-    env: { DIGITALOCEAN_TOKEN: TOKEN }, home, fetchFn: cloud.fetchFn, sleep: async () => {}, closed: async () => true,
+    release:{released:false}, env: { DIGITALOCEAN_TOKEN: TOKEN }, home, fetchFn: cloud.fetchFn, sleep: async () => {}, closed: async () => true,
     log: (s: string) => out.push(s), lookup: async () => ['203.0.113.7'],
     prompt: { ask: async (q: string) => { out.push(q); if (!answers.length) throw new Error(`unexpected question: ${q}`); return answers.shift(); } },
     runFn: async (command: string, a: string[], o: any = {}) => {
       commands.push({ line: [command, ...a].join(' '), input: o.input });
       if (command === 'ssh-keygen') { const f = a.at(-1)!; fs.writeFileSync(f, 'PRIVATE', { mode: 0o600 }); fs.writeFileSync(`${f}.pub`, 'ssh-ed25519 AAAA riff\n'); }
       if (command === 'npx') return over.loginCode ?? 0;
+      if (a.at(-1) === 'test -f /etc/riff-image') return over.pinStatus ?? 0;
       return a.at(-1) === 'riff setup' ? setupCodes.shift() ?? 0 : 0;
     }, ...over.deps,
   });
@@ -480,4 +481,62 @@ it('retains local state when the last firewall read cannot confirm deletion', as
   expect(result.out).toContain('firewall:read');
   expect(result.out).not.toContain(TOKEN);
   expect((await launch(cloud,['--destroy'],['riff'])).code).toBe(0);
+});
+
+describe('installer selection', () => {
+  const release = {
+    version:'2.3.4', commit:createHash('sha1').update('test checkout').digest('hex'),
+    digest:'sha256:'+createHash('sha256').update('test image').digest('hex'),
+  };
+  const answers = ['y',google[0],google[0],'n'];
+  it.each([
+    {option:[], input:[''], expected:'prebuilt'},
+    {option:[], input:['source'], expected:'source'},
+    {option:['--install','source'], input:[], expected:'source'},
+    {option:['--install','prebuilt'], input:[], expected:'prebuilt'},
+  ])('selects $expected with $option and $input', async ({option,input,expected})=>{
+    const cloud = fakeCloud();
+    const result = await launch(cloud,option,[...input,...answers],{deps:{release}});
+    expect(result.code).toBe(0);
+    expect(result.out.includes('How to install Riff?')).toBe(!option.length);
+    const yaml = cloud.db.droplets[1].user_data;
+    if (expected === 'prebuilt') {
+      expect(yaml).toContain('checkout --detach '+release.commit);
+      expect(yaml).toContain(JSON.stringify(release));
+    } else {
+      expect(yaml).toContain("echo 'source' > /etc/riff-install-request");
+      expect(yaml).not.toContain(release.digest);
+    }
+  });
+
+  it('offers only source before publication and rejects invalid choices before spending', async()=>{
+    const cloud = fakeCloud();
+    for (const option of ['prebuilt','unknown']) {
+      expect((await launch(cloud,['--install',option],[])).code).toBe(1);
+    }
+    for (const data of [{version:'1.0.0;bad'}, {commit:'main'}, {digest:'latest'}, {image:'unexpected'}]) {
+      expect((await launch(cloud,[],[],{deps:{release:{...release,...data}}})).code).toBe(1);
+    }
+    expect(cloud.calls).toEqual([]);
+    const result = await launch(cloud,[],answers);
+    expect(result.code).toBe(0);
+    expect(result.out).not.toMatch(/prebuilt|How to install/i);
+    expect(result.out).toContain('build from source');
+  });
+
+  it('records source as the actual mode if a prebuilt install fell back', async()=>{
+    const result = await launch(fakeCloud(),['--install','prebuilt'],answers,{deps:{release},pinStatus:1});
+    expect(result.code).toBe(0);
+    const saved = JSON.parse(fs.readFileSync(path.join(home,'.riff-selfhost/riff/state.json'),'utf8'));
+    expect(saved.installedMode).toBe('source');
+  });
+
+  it('keeps the selected pair on resume even after installer metadata changes',async()=>{
+    const cloud = fakeCloud();
+    cloud.failNext('POST /droplets');
+    expect((await launch(cloud,[],['','y'],{deps:{release}})).code).toBe(1);
+    const result = await launch(cloud,[],answers.slice(1));
+    expect(result.code).toBe(0);
+    expect(cloud.db.droplets[1].user_data).toContain(JSON.stringify(release));
+  });
 });

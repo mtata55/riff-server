@@ -8,6 +8,7 @@
 //   --domain NAME   your own domain (default: a free <ip>.sslip.io address)
 //   --region SLUG   default nyc3        --size SLUG   default s-1vcpu-1gb
 //   --context NAME  use an authenticated doctl context instead of entering a token
+//   --install prebuilt|source  skip the install question
 //   --owner        approve a browser over SSH (default)
 //   --provider-first  configure Google before signing in
 //   --login        reopen the owner browser session over SSH
@@ -17,6 +18,7 @@
 // Your DigitalOcean token is read from DIGITALOCEAN_TOKEN or asked for, sent
 // only to DigitalOcean, and never saved. Your Google secret goes straight to
 // your server over SSH. Nothing is sent to Riff's authors.
+import { cloudConfig, readRelease, releaseInfo } from './release.mjs';
 import { starter, withProxy } from './starter.mjs';
 import { CloudError, doctlCloud } from './doctl.mjs';
 import { spawn } from 'node:child_process';
@@ -262,7 +264,7 @@ export async function main(argv, deps = {}) {
   const { values: opt } = parseArgs({
     args: argv,
     options: {
-      name: { type: 'string', default: 'riff' }, domain: { type: 'string' },
+      install: { type:'string' }, name: { type: 'string', default: 'riff' }, domain: { type: 'string' },
       region: { type: 'string', default: 'nyc3' }, size: { type: 'string', default: 's-1vcpu-1gb' },
       login: { type: 'boolean' }, context: { type: 'string' }, owner: { type: 'boolean' }, 'provider-first': { type: 'boolean' }, status: { type: 'boolean' },
       tag: { type: 'string' }, destroy: { type: 'boolean', default: false }, help: { type: 'boolean', default: false },
@@ -316,6 +318,15 @@ export async function main(argv, deps = {}) {
     }
     if (opt.owner && opt['provider-first']) throw new Stop('Choose either --owner or --provider-first.');
     if (!opt.destroy && state && opt.owner && !state.owner) throw new Stop('Use --owner only on a new installation.');
+    let release;
+    if (!state) {
+      try { release = deps.release === undefined ? readRelease() : releaseInfo(deps.release); }
+      catch { throw new Stop('Invalid selfhost/release.json. Check the installer before continuing.'); }
+      if (opt.install !== undefined && !['source','prebuilt'].includes(opt.install)) throw new Stop('Use --install prebuilt or --install source.');
+      if (!release && opt.install === 'prebuilt') throw new Stop('No release is available. Use --install source.');
+    } else if (opt.install && opt.install !== state.install?.mode) {
+      throw new Stop('Resume without --install. Use sudo riff switch on an installed server.');
+    }
     const context = opt.context || state?.context;
     if (context && !/^[a-zA-Z0-9._-]+$/.test(context)) throw new Stop('Invalid context.');
     if (state?.context && context !== state.context) throw new Stop('Use the original cloud context.');
@@ -373,11 +384,20 @@ export async function main(argv, deps = {}) {
       if (Number.isFinite(price) && price > 0) log(`Droplet list price: USD ${price}/month before extras and taxes.`);
       else throw new Stop('Live price unavailable. Check the size and retry. Nothing was created.');
       log('DigitalOcean charges you for the droplet until you delete it: https://www.digitalocean.com/pricing/droplets');
+      let mode = opt.install;
+      if (!release) {
+        log('Riff will build from source on your server. This takes a few minutes.');
+        mode = 'source';
+      } else if (!mode) {
+        log('Prebuilt (faster) downloads the image GitHub built from this public code.');
+        log('Build from source compiles Riff on your server and takes a few minutes longer.');
+        mode = (await required('How to install Riff? [prebuilt] or source', {}, v => /^(prebuilt|source)?$/i.test(v))).toLowerCase() || 'prebuilt';
+      }
       if (!/^y(es)?$/i.test(await prompt.ask('Continue? (y/n)'))) throw new Stop('Nothing was created.');
       started = Date.now();
       fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
       // Saved before anything is created, so --destroy can always find it.
-      state = { tag, domain: opt.domain, region: opt.region, size: opt.size, extraTag: opt.tag, owner: !opt['provider-first'], context };
+      state = { install:{mode,release}, tag, domain: opt.domain, region: opt.region, size: opt.size, extraTag: opt.tag, owner: !opt['provider-first'], context };
     }
     save();
     if (!fs.existsSync(`${keyFile}.pub`)) {
@@ -387,7 +407,7 @@ export async function main(argv, deps = {}) {
     state.ip = await ensureDroplet(cloud, {
       ...state, name: opt.name, log, sleep,
       publicKey: fs.readFileSync(`${keyFile}.pub`, 'utf8').trim(),
-      userData: fs.readFileSync(path.join(HERE, 'digitalocean.yaml'), 'utf8'),
+      userData: cloudConfig(fs.readFileSync(path.join(HERE, 'digitalocean.yaml'), 'utf8'), state.install, packaged),
     });
     state.domain ??= `${state.ip.replaceAll('.', '-')}.sslip.io`;
     save();
@@ -461,6 +481,13 @@ export async function main(argv, deps = {}) {
       }
 
     }
+    if (state.install?.mode === 'prebuilt') {
+      const pinStatus = await ssh('test -f /etc/riff-image', {quiet:true});
+      if (pinStatus === 0 || pinStatus === 1) state.installedMode = pinStatus === 0 ? 'prebuilt' : 'source';
+    } else {
+      state.installedMode = 'source';
+    }
+    save();
     progress('Setup and server checks completed');
     log('\nChecking from this computer');
     const results = await outsideChecks(domain, ip, { fetchFn, closed });

@@ -2,13 +2,14 @@
 # Paste into "Add initialization scripts" when creating an Ubuntu 24.04 droplet
 # (1 GB memory with swap), with an SSH key selected. Then SSH in and run:
 #   sudo riff setup owner
+# Choose an install method there when a prebuilt release is available.
 #
 # Contains no secrets, and must not: any program on the droplet can read this
 # text. Only someone with your SSH key can run setup, so nobody else can claim
 # the server first. Nothing listens on the web ports until setup has run.
 package_update: true
 package_upgrade: false
-packages: [docker.io, docker-buildx, docker-compose-v2, git, curl, openssl, ufw, unattended-upgrades]
+packages: [docker.io, docker-buildx, docker-compose-v2, python3, git, curl, openssl, ufw, unattended-upgrades]
 ssh_pwauth: false
 write_files:
   - path: /etc/apt/apt.conf.d/52riff
@@ -76,6 +77,9 @@ runcmd:
     ufw allow 80/tcp
     ufw allow 443
     ufw --force enable
+    # Fetch the public checkout while swap and Docker are being prepared.
+    git clone https://github.com/mtata55/riff-server.git /opt/riff &
+    clone_pid=$!
     # Small droplets run out of memory during the build without swap.
     if [ "$(awk '/MemTotal/ {print $2}' /proc/meminfo)" -lt 3000000 ] && [ ! -e /swapfile ]; then
       fallocate -l 2G /swapfile
@@ -87,6 +91,6 @@ runcmd:
     systemctl enable --now docker
     systemctl daemon-reload
     systemctl enable --now riff-initial-upgrade.timer
-    git clone https://github.com/mtata55/riff-server.git /opt/riff
+    wait "$clone_pid"
     ln -s /opt/riff/selfhost/riff /usr/local/bin/riff
     echo 'Riff is ready to set up. Run: sudo riff setup owner. Ubuntu updates run in the background. Check sudo riff doctor.' > /etc/motd

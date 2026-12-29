@@ -280,4 +280,16 @@ grep -Fq 'if [ "$owner" = 1 ] && [ ! -e "$ENV_FILE" ]; then' selfhost/riff || fa
 grep -Fq 'env_file: [/etc/riff/riff.env]' selfhost/compose.yaml || fail "Compose must pass the operator settings to Riff"
 grep -Fq 'if (prior) return prior.specId;' selfhost/starter.mjs || fail "never modify an existing starter on retry"
 grep -Fq 'stripVTControlCharacters(value)' selfhost/starter.mjs || fail "clean the starter question before sharing it"
+# A release selects one immutable checkout and one registry digest.
+grep -Fq 'DIGEST = r"sha256:[0-9a-f]{64}"' selfhost/install.py || fail "release digest validation missing"
+grep -Fq 'REPOSITORY + "@" + record["digest"]' selfhost/install.py || fail "image must be addressed by digest"
+grep -Fq 'image in (data.get("RepoDigests") or [])' selfhost/install.py || fail "pulled digest not checked"
+grep -Fq 'labels.get("org.opencontainers.image.revision") == commit' selfhost/install.py || fail "image must match checkout"
+grep -Fq 'riff-server@sha256:[0-9a-f]{64}$' selfhost/riff || fail "Compose image pin guard missing"
+grep -Fq 'pull_policy: never' selfhost/compose.yaml || fail "Compose must not pull a floating image"
+grep -Fq 'subject-digest: ${{ steps.image.outputs.digest }}' .github/workflows/selfhost.yml || fail "image provenance missing"
+if grep -En 'riff-server:(latest|main|v?[0-9])|ghcr\.io/[^ ]*riff-server:' selfhost/{install.py,riff,release.mjs,pack.mjs,digitalocean.yaml,compose.yaml}; then
+  fail "no registry tags in the installer"
+fi
+node --input-type=module -e "import {readRelease} from './selfhost/release.mjs'; readRelease()" || fail "invalid release metadata"
 echo "verify-fix-claims: OK"
