@@ -21,7 +21,8 @@ async function readInvites(): Promise<MagicInvite[]> {
   try {
     const data = await fs.readFile(getInvitesPath(), 'utf-8');
     return JSON.parse(data) as MagicInvite[];
-  } catch {
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
     return [];
   }
 }
@@ -194,12 +195,13 @@ export async function previewInvitation(hash:string) {
 
 // Use the same cross-process lock as revoke. The account store separately
 // enforces unique email, even against a simultaneous federation callback.
-export async function joinInvitation<T>(token:string, join:(i:MagicInvite)=>Promise<T>) {
+export async function joinInvitation<T>(token:string, join:(i:MagicInvite)=>Promise<T>, allowCommittedRetry = false) {
   return withSpecLock(getInvitesDir(), async () => {
     const invites = await readInvites();
     const invite = invites.find(i=>i.passkeyInvite && i.token === token);
-    if (!invite || invite.claimedAt || !(Date.parse(invite.expiresAt) > Date.now())) throw Error('Invalid invite');
+    if (!invite || (invite.claimedAt && !allowCommittedRetry) || !(Date.parse(invite.expiresAt) > Date.now())) throw Error('Invalid invite');
     const result = await join(invite);
+    if (invite.claimedAt) return result;
     invite.claimedAt = new Date().toISOString();
     await writeInvites(invites);
     return result;

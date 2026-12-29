@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 /**
  * Rate limiters for the unauthenticated OAuth and OTP surface.
  *
@@ -139,4 +140,13 @@ export const registerEndpointLimiter = rateLimit({
 export const passkeyLimiter = rateLimit({
   ...common, windowMs:60_000, limit:40,
   keyGenerator: (req: Request) => ipKeyGenerator(clientIp(req)),
+});
+
+// Bound attempts across IPs without keeping bearer credentials in limiter keys.
+export const cliAttemptLimiter = rateLimit({
+  ...common, windowMs:60_000, limit:15,
+  keyGenerator: (req:Request) => {
+    const key = req.params.hash ?? req.get('authorization') ?? req.body?.secret;
+    return typeof key === 'string' ? createHash('sha256').update(key).digest('hex') : ipKeyGenerator(clientIp(req));
+  },
 });

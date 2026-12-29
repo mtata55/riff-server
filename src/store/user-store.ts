@@ -35,6 +35,8 @@ export interface LinkedProvider {
 }
 
 export interface User {
+  cliJoin?: { inviteDigest:string; initialTokenHash:string; deviceId:string; authVersion:number; completedAt?:string };
+  webLink?: { digest:string; deviceId:string; authVersion:number; expiresAt:number };
   vouchedByOwner?: boolean;
   emailVerified?: boolean;
   allowLink?: string;
@@ -102,10 +104,10 @@ export async function findUserByProvider(type: ProviderType, sub: string): Promi
   return file.users.find(u => u.providers.some(p => p.type === type && p.sub === sub)) ?? null;
 }
 
-export async function updateAccounts<T>(change:(users:User[]) => T):Promise<T> {
+export async function updateAccounts<T>(change:(users:User[]) => T | Promise<T>):Promise<T> {
   return withSpecLock(getUsersDir(), async () => {
     const file = await readFile();
-    const result = change(file.users);
+    const result = await change(file.users);
     await writeFile(file);
     return result;
   });
@@ -116,6 +118,7 @@ export async function findCredentialOwner(id:string) {
 }
 
 export interface CreateUserInput {
+  cliJoin?: User['cliJoin'];
   vouchedByOwner?: boolean;
   email: string;
   displayName: string;
@@ -131,7 +134,11 @@ export async function createUser(input: CreateUserInput): Promise<User> {
     if (existing) {
       throw new Error(`User with email ${c} already exists`);
     }
+    if (input.cliJoin && file.users.some(u => u.cliJoin?.initialTokenHash === input.cliJoin!.initialTokenHash)) {
+      throw Error('Device already registered');
+    }
     const user: User = {
+      ...(input.cliJoin && {cliJoin:input.cliJoin}),
       userId: `usr_${randomUUID()}`,
       email: c,
       displayName: input.displayName || c.split('@')[0],

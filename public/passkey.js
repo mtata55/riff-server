@@ -51,6 +51,17 @@ function setupAccessPage() {
 
   const secret = location.hash.slice(1);
   if (location.pathname.startsWith('/access/')) history.replaceState(null, '', location.pathname);
+  const copy = document.querySelector('#copy-join');
+  if (copy && /^mtk_[A-Za-z0-9_-]{43}$/.test(secret) && /^\/access\/invite\/[a-f0-9]{64}$/.test(location.pathname)
+      && /^https:\/\/[a-z0-9.-]+(:[0-9]+)?$/.test(location.origin)) {
+    copy.hidden = false;
+    copy.onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(`npx -y getriff@latest join '${location.origin}${location.pathname}#${secret}'`);
+        message.textContent = 'Copied. Keep the command private.';
+      } catch { message.textContent = 'Could not copy. You can still join here.'; }
+    };
+  }
   const button = join || recover;
   if (!button) return;
   button.onclick = async () => {
@@ -63,6 +74,7 @@ function setupAccessPage() {
       button.disabled = false;
       return;
     }
+    copy?.remove();
     if (!result.created && !recover) return location.replace(result.next);
 
     // The link has been consumed. From here on, only use the session cookie.

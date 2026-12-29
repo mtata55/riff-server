@@ -268,4 +268,12 @@ awk '/export async function signInLink\(/ {inside=1}
      inside && /await createInvite\(/ {issued=checked; exit}
      END {exit !issued}' "$lifecycle" || fail "check removed accounts before creating links"
 grep -Fq 'refuses removed recipients before issuing links on REST, web and MCP' test/selfhost/passkey.test.ts || fail "removed account regression test missing"
+cli=src/auth/cli-join.ts
+grep -Fq 'invite.invitedBy === ownerEmail() && invite.email !== ownerEmail()' "$cli" || fail "CLI owner guard missing"
+grep -Fq 'binding.inviteDigest === hash && binding.initialTokenHash === initialTokenHash' "$cli" || fail "CLI retry binding missing"
+grep -Fq 'device.refreshTokenHash !== input.refreshTokenHash' src/store/token-store.ts || fail "rotated join token must fail"
+grep -Fq 'req.headers.origin !== undefined' "$cli" || fail "CLI rejects browser requests"
+grep -Fq 'req.headers.origin !== process.env.RIFF_BASE_URL' src/auth/passkey.ts || fail "browser origin check missing"
+grep -Fq '!user.passkeys?.length && !user.providers.length' "$cli" || fail "CLI web enrollment must stop after login setup"
+grep -Fq 'delete u.webLink' "$cli" || fail "browser link must be consumed"
 echo "verify-fix-claims: OK"

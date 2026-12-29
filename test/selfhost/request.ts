@@ -5,13 +5,13 @@ import type { createApp } from '../../src/index.js';
 
 // Drive the actual Express middleware chain without binding a TCP port.
 export const origin = 'https://riff.example.com';
-export async function request(app: ReturnType<typeof createApp>, url: string, cookie = '', body?: object, from = origin) {
+export async function request(app: ReturnType<typeof createApp>, url: string, cookie = '', body?: object, from:string|null = origin, bearer?:string) {
   const socket = new Socket();
   const req = new IncomingMessage(socket);
   const data = body ? JSON.stringify(body) : '';
   req.url = url;
   req.method = body ? 'POST' : 'GET';
-  req.headers = {host:'riff.example.com', origin:from, cookie, 'content-type':'application/json','content-length':String(Buffer.byteLength(data))};
+  req.headers = {host:'riff.example.com', ...(from !== null && {origin:from}), ...(cookie && {cookie}), ...(bearer && {authorization:'Bearer '+bearer}), 'content-type':'application/json','content-length':String(Buffer.byteLength(data))};
   req.push(data); req.push(null);
   const res = new ServerResponse(req);
   let text = '';

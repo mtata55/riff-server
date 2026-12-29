@@ -266,6 +266,7 @@ type Invitation = {
   participant: Participant;
   alreadyJoined?: boolean;
   inviteUrl?: string;
+  cliJoin?: {version:number; message:string};
   expiresAt?: string;
   signInConfigured?: boolean;
   requiresExistingAccount?: boolean;
@@ -291,6 +292,9 @@ export async function signInLink(meta: SpecMeta, email: string, inviter: string,
   const canCreate = passkeys && invite.invitedBy === ownerEmail() && invite.email !== ownerEmail();
   return {
     inviteUrl: new URL(invitePath(invite), base).href,
+    ...(passkeys && (canCreate || account) && process.env.RIFF_CLI_JOIN_ADVERTISE === '1' && {
+      cliJoin:{version:1,message:"Please review my Riff spec. Run npx -y getriff@latest join '<link>' and check the server and email. You can also open the link in your browser. Keep it private."},
+    }),
     expiresAt: invite.expiresAt,
     signInConfigured: passkeys || listAvailableProviders().length > 0,
     ...(passkeys && {requiresExistingAccount:!canCreate || !!account}),

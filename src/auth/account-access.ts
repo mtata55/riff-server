@@ -19,6 +19,7 @@ function reset(user: User) {
   user.resetAt = Date.now();
   delete user.passkeys;
   delete user.recovery;
+  delete user.webLink;
   delete user.allowLink;
 }
 async function revokeDevices(user: User) {
