@@ -12,7 +12,7 @@ import { listAvailableProviders } from './federation.js';
 
 const escape = (text:string) => text.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
 
-async function target(i:MagicInvite) {
+export async function target(i:MagicInvite) {
   if (!i.specId || !isAllowedDomain(i.email)) throw Error('Invalid invitation');
   const meta = await readMeta(i.specId);
   const participant = meta.participants.find(p=>p.email?.trim().toLowerCase() === i.email);
@@ -29,6 +29,7 @@ export function registerJoin(app:Express) {
       const invite = await previewInvitation(req.params.hash);
       if (!invite) throw Error('Unavailable');
       const {meta,account} = await target(invite);
+      if (account?.cliJoin?.inviteDigest === req.params.hash) throw Error('Already joined');
       const session = await readSessionFromRequest(req);
       const existing = account || invite.email === ownerEmail();
       if (!existing && invite.invitedBy !== ownerEmail()) {
@@ -44,7 +45,8 @@ export function registerJoin(app:Express) {
 ${!existing && !wrongAccount ? '<p>After you click Join, your browser will ask for your fingerprint, face or device PIN to save a passkey.</p>' : ''}
 ${login && !wrongAccount ? '<p>Sign in to the invited account first, then press Join.</p><button id="passkey-login">Sign in with passkey</button>' +
   (listAvailableProviders().length ? ' <a href="/" target="_blank" rel="noopener">Sign in with your provider in a new tab</a>' : '') : ''}
-${wrongAccount ? '<p>You are signed in with a different account. Open the original private link in a separate browser profile.</p>' : '<button id="join">Join</button>'}<p id="message" role="status"></p></main>
+${wrongAccount ? '<p>You are signed in with a different account. Open the original private link in a separate browser profile.</p>' : '<button id="join">Join</button>'}
+${process.env.RIFF_CLI_JOIN_ADVERTISE === '1' && !wrongAccount ? `<p>Prefer a terminal? Use Node 22 or newer. The command contains a private link that can stay in shell history and npm logs. For hidden paste run <code>npx -y getriff@latest join</code> without arguments.</p><button id="copy-join" hidden>Copy terminal command</button>` : ''}<p id="message" role="status"></p></main>
 <script type="module" src="/passkey.js"></script>`);
     } catch { res.status(410).send('This invitation is unavailable. Ask for a new link.'); }
   });
@@ -55,6 +57,7 @@ ${wrongAccount ? '<p>You are signed in with a different account. Open the origin
       if (typeof secret !== 'string' || digest(secret) !== req.params.hash) throw Error('Invalid invitation');
       const result = await joinInvitation(secret,async invite => {
         const {participant,account} = await target(invite);
+        if (account?.cliJoin?.inviteDigest === req.params.hash) throw Error('Already joined');
         const session = await readSessionFromRequest(req);
         const next = '/#/spec/' + encodeURIComponent(invite.specId!);
         if (account) {

@@ -2,6 +2,8 @@ import { beforeEach, afterEach, it, expect, vi } from 'vitest';
 import { createHash, generateKeyPairSync, randomBytes, sign } from 'node:crypto';
 import { isoCBOR } from '@simplewebauthn/server/helpers';
 import { createApp } from '../../src/index.js';
+import * as devices from '../../src/store/token-store.js';
+import { revokeDevice } from '../../src/store/token-store.js';
 import { manageAccount } from '../../src/auth/account-access.js';
 import { createOAuthState, signSession } from '../../src/auth/web-session.js';
 import { getProvider } from '../../src/auth/federation.js';
@@ -340,4 +342,152 @@ it('limits repeated requests and denies cross-origin registration',async()=>{
   let status = 0;
   for (let i=0;i<41;i++) status = (await request(app,'/access/recover')).status;
   expect(status).toBe(429);
+});
+
+async function terminal(link = invite()) {
+  const {secret,pathname,join} = await link;
+  const preview = '/cli/join/' + pathname.split('/').pop();
+  const view = () => request(app,preview,'',undefined,null);
+  const r = await view();
+  expect(r.status).toBe(200);
+  const fields = JSON.parse(r.text);
+  const refreshToken = 'rrt_' + randomBytes(32).toString('base64url');
+  const body = {secret,revision:fields.revision,refreshToken};
+  const claim = (changes = {}, auth?:string) => request(app,'/cli/join','',{...body,...changes},null,auth);
+  return {view,claim,join,fields,body};
+}
+
+it('previews without mutation, accepts only a bound CLI retry, and stops after ordinary rotation',async()=>{
+  const {view,claim,join,fields,body} = await terminal();
+  expect(fields).toMatchObject({invitedBy:admin,email:guest,title:'Private plan'});
+  expect((await view()).status).toBe(200);
+  expect((await request(app,'/cli/join','',body)).status).toBe(403);
+  expect((await claim({revision:'stale'})).status).toBe(403);
+  expect((await claim({refreshToken:'rrt_bad'})).status).toBe(403);
+  expect((await claim({secret:body.secret+'a'})).status).toBe(403);
+  expect(await findUserByEmail(guest)).toBeNull();
+  const first = await claim();
+  expect(first.status).toBe(200);
+  const {deviceId,accessToken,expiresIn} = JSON.parse(first.text);
+  expect(expiresIn).toBe(900);
+  expect(await authenticateToken(accessToken)).toMatchObject({email:guest,deviceId});
+  expect((await view()).status).toBe(410);
+  expect((await join()).status).toBe(403);
+  expect((await claim({refreshToken:'rrt_'+randomBytes(32).toString('base64url')})).status).toBe(403);
+  expect(JSON.parse((await claim()).text).deviceId).toBe(deviceId);
+  expect((await tokenForRefreshToken({deviceId,refreshToken:body.refreshToken})).ok).toBe(true);
+  expect((await claim()).status).toBe(403);
+  expect(await authenticateToken(accessToken)).toBeTruthy();
+});
+
+it('requires an existing bearer for another invitation and never issues another device',async()=>{
+  const first = await terminal();
+  const {accessToken} = JSON.parse((await first.claim()).text);
+  const next = await terminal(invite(guest,ownerCookie,await makeSpec(ownerCookie)));
+  expect(next.fields.requiresExistingAccount).toBe(true);
+  expect((await next.claim()).status).toBe(403);
+  const accepted = await next.claim({refreshToken:undefined},accessToken);
+  expect(JSON.parse(accepted.text)).toEqual({created:false,specId:next.fields.specId});
+  expect((await next.claim({refreshToken:undefined},accessToken)).status).toBe(403);
+});
+
+it('serializes terminal claims with browser Join',async()=>{
+  const {claim,join} = await terminal();
+  const results = await Promise.all([claim(),join()]);
+  expect(results.map(r=>r.status).sort()).toEqual([200,403]);
+});
+
+it('issues a one-use browser sign-in only until a login method is added',async()=>{
+  const {claim} = await terminal();
+  const {accessToken} = JSON.parse((await claim()).text);
+  const issue = () => request(app,'/cli/web-link','',{},null,accessToken);
+  const {url} = JSON.parse((await issue()).text);
+  const secret = new URL(url).hash.slice(1);
+  expect((await request(app,'/access/cli')).text).not.toContain(secret);
+  const redeem = (cookie='',from=origin) => request(app,'/access/cli',cookie,{secret},from);
+  expect((await redeem('','https://other.example.com')).status).toBe(403);
+  expect((await redeem(ownerCookie)).status).toBe(403);
+  const {cookie} = await redeem();
+  expect(cookie).toContain('riff_session=');
+  expect((await redeem()).status).toBe(403);
+  const pending = JSON.parse((await issue()).text);
+  expect((await (await authenticator()('register',cookie))()).status).toBe(200);
+  expect((await issue()).status).toBe(403);
+  expect((await request(app,'/access/cli','',{secret:new URL(pending.url).hash.slice(1)})).status).toBe(403);
+});
+
+it('blocks pending CLI credentials and browser links after removal',async()=>{
+  const {claim} = await terminal();
+  const {accessToken} = JSON.parse((await claim()).text);
+  const {url} = JSON.parse((await request(app,'/cli/web-link','',{},null,accessToken)).text);
+  await manageAccount('remove-user',guest);
+  expect((await claim()).status).toBe(403);
+  expect((await request(app,'/access/cli','',{secret:new URL(url).hash.slice(1)})).status).toBe(403);
+});
+
+it('keeps CLI advertising opt-in and the browser button free of the secret',async()=>{
+  const make = async()=>JSON.parse((await request(app,spec+'/invite',ownerCookie,{email:guest,participantName:'Guest'})).text);
+  expect((await make()).cliJoin).toBeUndefined();
+  vi.stubEnv('RIFF_CLI_JOIN_ADVERTISE','1');
+  const {cliJoin,inviteUrl} = await make();
+  expect(cliJoin.message).toContain("npx -y getriff@latest join '<link>'");
+  const url = new URL(inviteUrl);
+  const page = await request(app,url.pathname);
+  expect(page.text).toContain('id="copy-join"');
+  expect(page.text).not.toContain(url.hash.slice(1));
+});
+
+it('refuses CLI enrollment when disabled, expired, cookie-authenticated, non-owner-issued or aimed at the owner',async()=>{
+  const t = await terminal();
+  expect((await request(app,'/cli/join',ownerCookie,t.body,null)).status).toBe(403);
+  vi.stubEnv('RIFF_INVITE_PASSKEYS','0');
+  expect((await t.claim()).status).toBe(404);
+  expect((await t.view()).status).toBe(404);
+  vi.stubEnv('RIFF_INVITE_PASSKEYS','1');
+  const user = await createUser({email:'member-'+guest,displayName:'Member'});
+  const cookie = 'riff_session='+await signSession(user);
+  const other = await makeSpec(cookie);
+  expect((await (await terminal(invite(admin,cookie,other))).claim()).status).toBe(403);
+  const {secret} = await invite('new-'+guest,cookie,other);
+  expect((await t.claim({secret})).status).toBe(403);
+  vi.useFakeTimers({toFake:['Date']});
+  vi.setSystemTime(Date.now()+49*3600_000);
+  expect((await t.claim()).status).toBe(403);
+  expect(await findUserByEmail(guest)).toBeNull();
+});
+
+it('rejects expired web links and CLI retries after device revocation or SSH recovery',async()=>{
+  for (const reset of [false,true]) {
+    const email = (reset?'reset-':'revoke-')+guest;
+    const t = await terminal(invite(email));
+    const {deviceId,accessToken} = JSON.parse((await t.claim()).text);
+    const issue = async()=>new URL(JSON.parse((await request(app,'/cli/web-link','',{},null,accessToken)).text).url).hash.slice(1);
+    const secret = await issue();
+    vi.useFakeTimers({toFake:['Date']});
+    vi.setSystemTime(Date.now()+61_000);
+    expect((await request(app,'/access/cli','',{secret})).status).toBe(403);
+    vi.useRealTimers();
+    const active = await issue();
+    if (reset) {
+      const url = await manageAccount('recover-user',email);
+      expect((await request(app,'/access/recover','',{secret:new URL(url).hash.slice(1)})).status).toBe(200);
+    } else await revokeDevice(deviceId);
+    expect((await t.claim()).status).toBe(403);
+    expect((await request(app,'/access/cli','',{secret:active})).status).toBe(403);
+  }
+});
+
+it('finishes an interrupted strict insert only with the original refresh token',async()=>{
+  const {claim,view,join,body} = await terminal();
+  vi.spyOn(devices,'finishJoinDevice').mockRejectedValueOnce(Error('interrupted'));
+  expect((await claim()).status).toBe(403);
+  const account = await findUserByEmail(guest);
+  expect(account?.cliJoin?.completedAt).toBeUndefined();
+  expect(account?.cliJoin?.initialTokenHash).toBe(sha(body.refreshToken).toString('hex'));
+  expect(JSON.stringify(account)).not.toContain(body.refreshToken);
+  expect((await view()).status).toBe(410);
+  expect((await join()).status).toBe(403);
+  expect((await claim({refreshToken:devices.generateRefreshToken()})).status).toBe(403);
+  expect((await claim()).status).toBe(200);
+  expect(await devices.listUserDevices(account!.userId)).toHaveLength(1);
 });

@@ -63,6 +63,12 @@ Optional:
 - Cloudflare R2 credentials (`R2_*`) for file attachments; without them, attachments are off
 - `RIFF_HOST` (default `127.0.0.1`) and `RIFF_TRUST_PROXY` (default `loopback`): the server speaks plain HTTP and expects a TLS proxy on the same host. The Docker image listens on all interfaces and trusts private-network proxies.
 
+## Terminal invitations
+
+Self-hosted servers with invitation passkeys support terminal enrollment. Keep `RIFF_CLI_JOIN_ADVERTISE` unset until a compatible client is published. Setting it to `1` adds a private command to invitation results and a copy button on the invite page. The browser flow stays available.
+
+Only the owner's invitation can create a new account. Existing users must sign in first. A new CLI device can open a one-minute browser sign-in until a passkey or SSO is added. Protect the device credentials. Anyone holding that access token could register the first passkey. See the [self-host guide](selfhost/README.md) for recovery and removal.
+
 ## Develop
 
 ```bash

@@ -46,7 +46,7 @@ app.use(express.json({ limit: '5mb' }));
 app.use(express.urlencoded({ extended: false }));
 
 // Never let the default error logger include malformed link or credential bodies.
-app.use('/access', ((_err, _req, res, _next) => {
+app.use(['/access','/cli/join','/cli/web-link'], ((_err, _req, res, _next) => {
   res.sendStatus(400);
 }) satisfies express.ErrorRequestHandler);
 

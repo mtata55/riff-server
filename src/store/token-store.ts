@@ -93,7 +93,9 @@ async function readFile(): Promise<TokenStoreFile> {
 
 async function writeFile(file: TokenStoreFile): Promise<void> {
   await fs.mkdir(getTokensDir(), { recursive: true });
-  await fs.writeFile(getStorePath(), JSON.stringify(file, null, 2));
+  const tmp = getStorePath() + '.' + randomUUID();
+  await fs.writeFile(tmp, JSON.stringify(file, null, 2), {mode:0o600});
+  await fs.rename(tmp, getStorePath());
 }
 
 export function hashRefreshToken(plaintext: string): string {
@@ -272,3 +274,33 @@ export async function isDeviceActive(deviceId: string, authVersion?:number): Pro
 }
 
 export const REFRESH_TOKEN_TTL_DAYS_CONST = REFRESH_TOKEN_TTL_DAYS;
+
+export async function assertUnusedRefreshHash(hash:string) {
+  const {devices} = await readFile();
+  if (devices.some(d=>d.refreshTokenHash === hash || d.previousRefreshTokenHashes?.some(h=>h.hash === hash))) {
+    throw Error('Device already registered');
+  }
+}
+
+// Serialize the current-hash check and signing with rotation and revocation.
+export async function finishJoinDevice<T>(input: {
+  deviceId:string; userId:string; refreshTokenHash:string; scopes:Scope[];
+  createdAt:string; completed:boolean;
+}, sign:(device:DeviceRecord)=>Promise<T>) {
+  return withSpecLock(getTokensDir(), async () => {
+    const file = await readFile();
+    let device = file.devices.find(d => d.deviceId === input.deviceId);
+    if (!device) {
+      if (input.completed || file.devices.some(d => d.refreshTokenHash === input.refreshTokenHash ||
+          d.previousRefreshTokenHashes?.some(h => h.hash === input.refreshTokenHash))) throw Error('Invalid device');
+      const {completed, ...fields} = input;
+      device = {...fields, lastUsedAt:input.createdAt, revokedAt:null, label:'CLI join',
+        expiresAt:new Date(Date.parse(input.createdAt) + REFRESH_TOKEN_TTL_DAYS * 86400000).toISOString()};
+      file.devices.push(device);
+      await writeFile(file);
+    }
+    if (device.userId !== input.userId || device.refreshTokenHash !== input.refreshTokenHash ||
+        device.revokedAt || !(Date.parse(device.expiresAt) > Date.now())) throw Error('Inactive device');
+    return sign(device);
+  });
+}

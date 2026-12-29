@@ -1,3 +1,4 @@
+import { registerCliJoin } from './cli-join.js';
 import { registerJoin } from './join.js';
 import { randomBytes } from 'node:crypto';
 import type { Express, Request, Response } from 'express';
@@ -56,6 +57,7 @@ export function registerPasskeys(app:Express) {
     next();
   });
   registerJoin(app);
+  registerCliJoin(app);
   app.get('/access/recover', (_req,res) => {
     res.send(`<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Recover Riff</title><link rel="stylesheet" href="/passkey.css">
