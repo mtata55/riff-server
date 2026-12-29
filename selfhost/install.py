@@ -47,6 +47,35 @@ def git(*args):
     return run("git", *args, stdout=subprocess.PIPE).stdout.strip()
 
 
+def checkout(commit):
+    # Only Git's child process gets a public umask. Pins and backups stay private.
+    run("git", "checkout", "-q", "--detach", commit, umask=0o022)
+
+
+def repair():
+    # Checkout leaves unchanged files alone, including old 0600 build inputs.
+    paths = run("git", "ls-files", "-z", "--", "package*.json", "tsconfig.json",
+                "src", "public", stdout=subprocess.PIPE).stdout
+    directories = set()
+    for name in paths.split("\0"):
+        if not name:
+            continue
+        path = ROOT / name
+        if path.resolve() != path or not path.is_file() or path.stat().st_nlink != 1:
+            continue
+        mode = path.stat().st_mode
+        if mode & 0o044 != 0o044:
+            path.chmod(mode | 0o044)
+        for parent in path.parents:
+            if parent == ROOT:
+                break
+            directories.add(parent)
+    for parent in directories:
+        mode = parent.stat().st_mode
+        if mode & 0o055 != 0o055:
+            parent.chmod(mode | 0o055)
+
+
 def version(commit):
     value = json.loads(git("show", commit + ":package.json"))["version"]
     check(isinstance(value, str) and re.fullmatch(VERSION, value), "Invalid package version.")
@@ -83,12 +112,24 @@ def set_image(image):
 
 
 def verify(image, commit, expected_version):
-    data = json.loads(run("docker", "image", "inspect", image, stdout=subprocess.PIPE).stdout)[0]
+    result = run("docker", "image", "inspect", image, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    data = json.loads(result.stdout)[0]
     check(image in (data.get("RepoDigests") or []), "Image digest mismatch. Stopping without fallback.")
     labels = data["Config"].get("Labels") or {}
     check(labels.get("org.opencontainers.image.revision") == commit and
           labels.get("org.opencontainers.image.version") == expected_version,
           "Image and installer version or commit mismatch. Stopping without fallback.")
+
+
+def ensure_installed(image, commit):
+    current = version(commit)
+    try:
+        verify(image, commit, current)
+    except subprocess.CalledProcessError as exc:
+        if not re.search(r"no such (?:image|object)|not found", exc.stderr or "", re.I):
+            raise ValueError(f"Cannot inspect installed image: {exc.stderr or exc}") from exc
+        print("The pinned image is missing locally. Restoring the same digest.")
+        pull(dict(version=current, commit=commit, digest=image.split("@")[1]), "HEAD", allow_source=False)
 
 
 def pull(record, ref, allow_source):
@@ -135,7 +176,7 @@ def prepare():
     pin = installed()
     if pin:
         commit = git("rev-parse", "HEAD")
-        verify(pin, commit, version(commit))
+        ensure_installed(pin, commit)
         return
     if ENV.exists():
         return
@@ -154,7 +195,7 @@ def prepare():
     # Persist the requested pair before moving off the manifest commit.
     atomic(REQUEST, json.dumps(record))
     image = pull(record, "HEAD", allow_source=True)
-    git("checkout", "-q", "--detach", record["commit"])
+    checkout(record["commit"])
     if image:
         set_image(image)
     else:
@@ -167,14 +208,25 @@ def describe():
     current = version(commit)
     print(f"Install: {'prebuilt' if image else 'source'}  version {current}  commit {commit}")
     if image:
-        verify(image, commit, current)
+        try:
+            verify(image, commit, current)
+        except subprocess.CalledProcessError as exc:
+            raise ValueError("Cannot inspect pinned image. Run sudo riff setup to check and restore it. "
+                             f"{exc.stderr or exc}") from exc
 
 
 def start(image):
     reference = image or "riff-server:local"
     env = {**os.environ, "RIFF_IMAGE": reference}
     compose = ("docker", "compose", "--env-file", ENV, "-f", ROOT / "selfhost/compose.yaml")
-    run(*compose, "up", "-d", "--no-build" if image else "--build", "--wait", env=env)
+    try:
+        run(*compose, "up", "-d", "--no-build" if image else "--build", "--wait", env=env)
+    except subprocess.CalledProcessError:
+        try:
+            run(*compose, "logs", "--tail", "20", "riff", env=env, stdout=sys.stderr)
+        except (OSError, subprocess.CalledProcessError):
+            print("Could not read Riff logs.", file=sys.stderr)
+        raise
     container = run(*compose, "ps", "-q", "riff", env=env, stdout=subprocess.PIPE).stdout.strip()
     check(container, "No running Riff container found.")
     expected = run("docker", "image", "inspect", "--format", "{{.Id}}", reference,
@@ -191,12 +243,12 @@ def change(mode):
         check(old, "Expected a pinned installation.")
     elif mode not in ("source", "prebuilt"):
         raise ValueError("Use sudo riff switch source or sudo riff switch prebuilt.")
-    elif bool(old) == (mode == "prebuilt"):
+    if old:
+        ensure_installed(old, previous)
+    if mode != "update" and bool(old) == (mode == "prebuilt"):
         print("Already using " + mode + ".")
         return
     clean()
-    if old:
-        verify(old, previous, version(previous))
     target, image = previous, None
     if mode != "source":
         git("fetch", "-q", "origin", "main:refs/remotes/origin/main")
@@ -221,21 +273,26 @@ def change(mode):
                 print("No newer release.")
                 return
             git("merge-base", "--is-ancestor", previous, target)
-        run(RIFF, "backup")
+    backup = run(RIFF, "backup", stdout=subprocess.PIPE).stdout.strip()
+    print(backup, flush=True)
+    if mode != "source":
         image = pull(record, "origin/main", allow_source=False)
-    else:
-        run(RIFF, "backup")
+    repair()
     try:
-        git("checkout", "-q", "--detach", target)
+        checkout(target)
         set_image(image)
         start(image)
     except (Exception, KeyboardInterrupt) as exc:
         if isinstance(exc, ValueError):
             print(exc, file=sys.stderr)
         print(f"Change failed. Restoring the previous checkout and image at {previous}.", file=sys.stderr)
-        git("checkout", "-q", "--detach", previous)
-        set_image(old)
-        start(old)
+        try:
+            checkout(previous)
+            set_image(old)
+            start(old)
+        except (Exception, KeyboardInterrupt) as rollback:
+            raise ValueError(f"Rollback failed. Riff is down. Fix the error and retry with sudo riff setup. "
+                             f"{backup}") from rollback
         raise ValueError("Change failed. The previous installation is running again.") from exc
 
     # Host and provider checks can fail independently of the new installation.
@@ -256,6 +313,8 @@ if __name__ == "__main__":
         action, *args = sys.argv[1:]
         if action == "prepare":
             prepare()
+        elif action == "repair":
+            repair()
         elif action == "describe":
             describe()
         elif action == "change":

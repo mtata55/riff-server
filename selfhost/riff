@@ -186,6 +186,7 @@ EOF
   if [ -f /etc/riff-image ]; then
     compose up -d --no-build --wait || die "Could not start the pinned release"
   else
+    python3 -I "$HERE/install.py" repair
     echo "Building and starting Riff. The first build takes a few minutes."
     compose up -d --build --wait || die "Riff did not start. See: sudo riff logs"
   fi
@@ -246,6 +247,7 @@ cmd_backup() {
   mv "$file.part" "$file"
   # Only our own files, newest kept.
   find "$BACKUP_DIR" -maxdepth 1 -name 'riff-*.tgz' | sort -r | tail -n +$((KEEP_BACKUPS + 1)) | xargs -r rm -f --
+  LAST_BACKUP=$file
   echo "Backed up to $file"
 }
 
@@ -289,13 +291,16 @@ cmd_update() {
   [ "$previous" != "$target" ] || { echo "Already up to date."; return 0; }
   git --no-pager log --oneline "$previous..$target"
   cmd_backup
-  git checkout -q --detach "$target"
+  python3 -I "$HERE/install.py" repair
+  (umask 022 && git checkout -q --detach "$target")
   if compose up -d --build --wait; then
     "$HERE/riff" doctor
   else
+    compose logs --tail 20 riff >&2 || true
     echo "The new version did not start. Going back to $previous." >&2
-    git checkout -q --detach "$previous"
-    compose up -d --build --wait
+    if ! (umask 022 && git checkout -q --detach "$previous") || ! compose up -d --build --wait; then
+      die "Rollback failed. Riff is down. Fix the error and retry with sudo riff setup. Backup: $LAST_BACKUP"
+    fi
     die "update failed; the previous version is running again"
   fi
 }

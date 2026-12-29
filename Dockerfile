@@ -12,6 +12,9 @@ COPY package*.json ./
 RUN npm ci --omit=dev && npm cache clean --force && mkdir /data && chown node:node /data
 COPY --from=build /app/dist/ ./dist/
 COPY public/ ./public/
+# Older installers checked out files under umask 077. Keep runtime assets
+# owned by root but readable by node, including nested public directories.
+RUN chmod -R a+rX package*.json dist public
 EXPOSE 3100
 VOLUME /data
 ENV RIFF_DATA_DIR=/data

@@ -77,7 +77,11 @@ To change modes, use `sudo riff switch prebuilt` for the published release or `s
 
 Updates and switches back up the data before changing the installation. Riff announces the image version before downloading it. This can take a minute. A prebuilt update downloads and checks the new image while the current server is still running. A failed download leaves the old installation in place. During a prebuilt update or a switch, Riff restores the previous checkout and image if Compose cannot start healthy services or Riff cannot confirm the running container uses the expected image. Rollback does not restore data from the backup.
 
-Once those checks pass, the change stays in place. Riff runs `riff doctor` and shows its results. If doctor fails, the command exits with a nonzero status even though the change succeeded. Fix the checks marked `FAIL` and run `sudo riff doctor` again.
+If startup fails, Riff shows the last 20 lines of the server log before rolling back. If rollback also fails, Riff reports the outage and shows the backup path. Fix the error, then run `sudo riff setup` to retry startup with your saved settings.
+
+If Docker has lost the pinned image, setup, update and switch download the same digest again and verify it. Doctor reports a missing image without downloading anything.
+
+Once startup and image checks pass, the change stays in place. Riff runs `riff doctor` and shows its results. If doctor fails, the command exits with a nonzero status even though the change succeeded. Fix the checks marked `FAIL` and run `sudo riff doctor` again.
 
 ## Publishing a self-host release
 
