@@ -1,3 +1,5 @@
 {
-  "released": false
+  "version": "1.1.9",
+  "commit": "cddb9d59ed08acadc308d72f58af013b7907c743",
+  "digest": "sha256:2c2f970db10bc4f2a25737b59a5334128ef0d75928d05d2fd1a8dda3931fad83"
 }
