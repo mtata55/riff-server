@@ -23,7 +23,7 @@ The launcher creates the server, firewall and SSH key, installs Riff, then check
 
 ## How Riff is installed
 
-Before creating the droplet, the launcher checks [release.json](release.json). Until the first image is available, it builds from source without asking. With a release available, choose one of these options.
+Before creating the droplet, the launcher reads the current release from [release.json](release.json) and asks how to install it. Choose one of these options.
 
 - **Prebuilt (faster)** is the default on Enter. It downloads the image GitHub built from this public repository. The installer checks out the exact build commit and checks the image digest, version and commit.
 - **Build from source** compiles the code on your server. It takes a few minutes longer. A source launcher uses the public default branch on a fresh server. A packaged launcher uses its release commit.
