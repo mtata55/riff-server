@@ -85,6 +85,19 @@ Every agent-facing tool exists twice: in `src/mcp/tools.ts` here (for `/mcp` con
 
 Every security fix ships with a grep-pinned rail in `scripts/verify-fix-claims.sh`, so a regression fails CI. To report a vulnerability, email support@getriff.org rather than opening a public issue.
 
+### Secrets the server reads
+
+The server reads these from its environment. They are never sent to agents or shown in the web UI.
+
+| Setting | What it is for |
+|---|---|
+| `RIFF_JWT_PRIVATE_KEY` | Signs logins. `RIFF_JWT_PUBLIC_KEY` checks them and is not secret. |
+| `GOOGLE_CLIENT_SECRET`, `GITHUB_CLIENT_SECRET` | Google and GitHub sign-in. Optional. |
+| `RESEND_API_KEY` | Sends email through Resend. Optional. |
+| `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | Stores file attachments in Cloudflare R2. Optional. |
+
+`riff setup` creates the login keys on your server and saves its settings in `/etc/riff/riff.env`, readable only by root. The self-host scripts in `selfhost/` use that file to start Riff; the server itself does not open it. `riff backup` leaves it out. If you run Riff without the installer, these settings go in your own `.env`, so keep that file private.
+
 The web UI loads nothing from third-party servers. Its libraries and fonts are pinned in `public/vendor/`, with checksums that CI verifies.
 
 ## Credits

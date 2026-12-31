@@ -145,6 +145,7 @@ export function registerTools(server: McpServer): void {
   server.registerTool(
     'enter_spec_mode',
     {
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       description: 'Enter spec mode for a specific spec. Returns spec state and banner. Gates all other Riff spec tools. You must already be a participant (added by the spec creator via invite_participant); your identity comes from your sign-in.',
       inputSchema: {
         specId: z.string().min(1).describe('The spec ID to enter'),
@@ -204,6 +205,7 @@ export function registerTools(server: McpServer): void {
   server.registerTool(
     'exit_spec_mode',
     {
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       description: 'Exit spec mode. Returns to normal operation.',
       inputSchema: {},
     },
@@ -221,7 +223,7 @@ export function registerTools(server: McpServer): void {
   server.registerTool(
     'create_spec',
     {
-      annotations: { destructiveHint: true },
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
       description: 'Create a new spec on the server. You become its creator and first participant, and enter spec mode for it. Returns specId. Use sourceGroupId to link a spec to a group conversation — the decision trace is preserved in the changelog.',
       inputSchema: {
         title: z.string().min(1).max(200).describe('Spec title'),
@@ -254,7 +256,7 @@ export function registerTools(server: McpServer): void {
   server.registerTool(
     'upload_spec',
     {
-      annotations: { destructiveHint: true },
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
       description: 'Upload full markdown content to the spec. Creates a new version. Requires spec mode. Content MUST be clean GFM markdown: use pipe tables (| col | col |), not box-drawing characters. Wrap diagrams in code fences. Pass expectedVersion=0 for the first upload, or the version returned by the previous get_spec/upload_spec call to detect concurrent edits.',
       inputSchema: {
         content: z.string().min(1).max(1_000_000).describe('Full markdown content (max 1 MB)'),
@@ -290,7 +292,7 @@ export function registerTools(server: McpServer): void {
   server.registerTool(
     'join_spec',
     {
-      annotations: { destructiveHint: true },
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
       description: 'Mark yourself active on a spec you were invited to. Does not add you to a spec: only the creator can, with invite_participant.',
       inputSchema: {
         specId: z.string().min(1).describe('The spec ID to join'),
@@ -318,7 +320,7 @@ export function registerTools(server: McpServer): void {
   server.registerTool(
     'list_specs',
     {
-      annotations: { readOnlyHint: true, openWorldHint: false },
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       description: 'List specs you participate in.',
       inputSchema: {},
     },
@@ -336,7 +338,7 @@ export function registerTools(server: McpServer): void {
   server.registerTool(
     'get_spec',
     {
-      annotations: { readOnlyHint: true, openWorldHint: false },
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       description: 'Get full spec: current markdown content, metadata, and discussion summaries. Requires spec mode.',
       inputSchema: {
         specId: z.string().optional().describe('Spec ID (defaults to current spec mode spec)'),
@@ -361,7 +363,7 @@ export function registerTools(server: McpServer): void {
   server.registerTool(
     'update_spec',
     {
-      annotations: { destructiveHint: true },
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
       description: 'Replace the full spec content. Creates new version. Rejects on version conflict. Requires spec mode. Content MUST be clean GFM markdown: use pipe tables (| col | col |), not box-drawing characters. Wrap diagrams in code fences. Use headings, lists, and short paragraphs.',
       inputSchema: {
         content: z.string().min(1).max(1_000_000).describe('Full updated markdown content (max 1 MB)'),
@@ -405,7 +407,7 @@ export function registerTools(server: McpServer): void {
   server.registerTool(
     'open_discussion',
     {
-      annotations: { destructiveHint: true },
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
       description: 'Start a new discussion on the spec. Before calling this, check open discussions for related threads and surface them to the user — they may prefer to reply there instead. The discussion MUST include a clear point of view or recommendation — if the user is only listing options or asking an open-ended question without taking a stand, flag it back to them and ask for their position before posting. Requires spec mode.',
       inputSchema: {
         topic: z.string().min(1).max(500).describe('Discussion topic'),
@@ -436,7 +438,7 @@ export function registerTools(server: McpServer): void {
   server.registerTool(
     'reply',
     {
-      annotations: { destructiveHint: true },
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
       description: 'Reply to a discussion. The reply MUST include a clear position — agree, disagree, or counter-propose. If the user is just acknowledging or commenting without a stance, flag it back and ask what they actually think should happen. Requires spec mode.',
       inputSchema: {
         discussionId: z.string().min(1).describe('Discussion ID'),
@@ -465,7 +467,7 @@ export function registerTools(server: McpServer): void {
   server.registerTool(
     'resolve_discussion',
     {
-      annotations: { destructiveHint: true },
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
       description: 'Mark a discussion as resolved. The resolution MUST include a clear decision — what was decided and why. Not just "discussed" or "closed." Requires spec mode.',
       inputSchema: {
         discussionId: z.string().min(1).describe('Discussion ID'),
@@ -494,7 +496,7 @@ export function registerTools(server: McpServer): void {
   server.registerTool(
     'get_discussion',
     {
-      annotations: { readOnlyHint: true, openWorldHint: false },
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       description: 'Get full discussion thread (topic + all replies). Requires spec mode.',
       inputSchema: {
         discussionId: z.string().min(1).describe('Discussion ID'),
@@ -523,7 +525,7 @@ export function registerTools(server: McpServer): void {
   server.registerTool(
     'list_versions',
     {
-      annotations: { readOnlyHint: true, openWorldHint: false },
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       description: 'List versions with author, message, timestamp. Newest first. Requires spec mode.',
       inputSchema: {
         limit: z.number().int().positive().default(20).describe('Max results'),
@@ -549,7 +551,7 @@ export function registerTools(server: McpServer): void {
   server.registerTool(
     'get_version',
     {
-      annotations: { readOnlyHint: true, openWorldHint: false },
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       description: 'Get full spec markdown at a specific version. Requires spec mode.',
       inputSchema: {
         version: z.number().int().positive().describe('Version number'),
@@ -576,7 +578,7 @@ export function registerTools(server: McpServer): void {
   server.registerTool(
     'diff_versions',
     {
-      annotations: { readOnlyHint: true, openWorldHint: false },
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       description: 'Show what changed between two versions (line-level diff). Requires spec mode.',
       inputSchema: {
         from: z.number().int().positive().describe('From version'),
@@ -602,7 +604,7 @@ export function registerTools(server: McpServer): void {
   server.registerTool(
     'rollback',
     {
-      annotations: { destructiveHint: true },
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
       description: 'Rollback to a previous version. Creates a NEW version with the old content. Non-destructive. Requires spec mode.',
       inputSchema: {
         version: z.number().int().positive().describe('Target version to rollback to'),
@@ -646,7 +648,7 @@ export function registerTools(server: McpServer): void {
   server.registerTool(
     'invite_participant',
     {
-      annotations: { destructiveHint: true },
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
       description: 'Creator only. Add one or more participants to the current spec. Return each private inviteUrl and expiresAt to the creator. With cliJoin version 1, replace <link> in its message with the private inviteUrl for that recipient, ready to send. Share only with permission. If requiresExistingAccount is true, the recipient must already have an account and sign in first. If signInConfigured is false, ask the owner to configure sign-in. If an account was removed, tell the creator it cannot be invited again and do not share an old link. Check emailSent before claiming delivery.',
       inputSchema: {
         participants: z.array(z.object({
@@ -677,7 +679,7 @@ export function registerTools(server: McpServer): void {
   server.registerTool(
     'get_changelog',
     {
-      annotations: { readOnlyHint: true, openWorldHint: false },
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       description: 'Activity log for the spec. Newest first. Requires spec mode.',
       inputSchema: {
         since: z.string().optional().describe('ISO timestamp — only events after this time'),
@@ -701,7 +703,7 @@ export function registerTools(server: McpServer): void {
   server.registerTool(
     'finalize',
     {
-      annotations: { destructiveHint: true },
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
       description: 'Lock the spec and generate finalized output. Any participant can do this. Logged. Requires spec mode.',
       inputSchema: {
         message: z.string().optional().describe('Finalization message'),
@@ -727,7 +729,7 @@ export function registerTools(server: McpServer): void {
   server.registerTool(
     'export_spec',
     {
-      annotations: { readOnlyHint: true, openWorldHint: false },
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       description: 'Export a spec you participate in. Does NOT require spec mode. Default returns content only.',
       inputSchema: {
         specId: z.string().min(1).describe('Spec ID'),
@@ -757,7 +759,7 @@ export function registerTools(server: McpServer): void {
   server.registerTool(
     'dm_send',
     {
-      annotations: { destructiveHint: true },
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
       description: `Send a direct message (riff) to another user by email. To attach files, first call media_upload with the file path, then include the result in attachments. Does NOT require spec mode. If in spec mode, auto-links the current spec for context.
 
 **New user onboarding:** If the recipient doesn't exist in Riff (check via dm_lookup first), guide the sender through a 2-step flow before composing. The goal: craft a message the invitee *wants to respond to*.
@@ -843,7 +845,7 @@ Pass the Q&A answers in onboardingContext when calling dm_send.`,
   server.registerTool(
     'dm_inbox',
     {
-      annotations: { readOnlyHint: true, openWorldHint: false },
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       description: `Check your DM inbox. Returns messages (newest first) and unread count. Does NOT require spec mode. IMPORTANT: This does NOT mark messages as read. When the user asks to see/read a specific message, use dm_read instead — it marks the message as read and returns the full thread.
 
 **Inviter nudges:** When checking inbox, also look for pending invites that need attention. If the response includes pendingInviteNudges, surface them to the sender:
@@ -907,7 +909,7 @@ The goal: create a second thread in a different context within 7 days. One threa
   server.registerTool(
     'dm_read',
     {
-      annotations: { readOnlyHint: true, openWorldHint: false },
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       description: 'Read a specific message and get the full thread. Marks message as read. Does NOT require spec mode.',
       inputSchema: {
         messageId: z.string().min(1).describe('Message ID to read'),
@@ -933,7 +935,7 @@ The goal: create a second thread in a different context within 7 days. One threa
   server.registerTool(
     'dm_reply',
     {
-      annotations: { destructiveHint: true },
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
       description: 'Reply to a message. Automatically determines recipient from the original message. To reply to a specific earlier message (shown as a quoted reply in the UI), pass that message\'s ID — otherwise pass any message ID from the thread to continue the conversation normally. To attach files, first call media_upload, then include the result in attachments. Does NOT require spec mode.',
       inputSchema: {
         messageId: z.string().min(1).describe('Message ID to reply to'),
@@ -973,7 +975,7 @@ The goal: create a second thread in a different context within 7 days. One threa
   server.registerTool(
     'dm_delete',
     {
-      annotations: { destructiveHint: true },
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
       description: 'Delete a message from your inbox. Only removes your copy — the other person still has theirs. Does NOT require spec mode.',
       inputSchema: {
         messageId: z.string().min(1).describe('Message ID to delete'),
@@ -999,7 +1001,7 @@ The goal: create a second thread in a different context within 7 days. One threa
   server.registerTool(
     'dm_noted',
     {
-      annotations: { destructiveHint: true },
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
       description: 'Mark a thread as noted — no reply needed. Removes it from "waiting on you" count. Does NOT require spec mode.',
       inputSchema: {
         threadId: z.string().min(1).describe('Thread ID to dismiss'),
@@ -1020,7 +1022,7 @@ The goal: create a second thread in a different context within 7 days. One threa
   server.registerTool(
     'dm_triage',
     {
-      annotations: { readOnlyHint: true, openWorldHint: false },
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       description: 'Get a compact inbox summary: unread counts by intent, action-needed count, and a pre-formatted status line. Lightweight alternative to dm_inbox. Does NOT require spec mode.',
       inputSchema: {
       },
@@ -1042,7 +1044,7 @@ The goal: create a second thread in a different context within 7 days. One threa
   server.registerTool(
     'group_create',
     {
-      annotations: { destructiveHint: true },
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
       description: 'Create a group conversation. ALWAYS show the user a preview of the group name, purpose, and member list before creating. Groups are for multi-party async decisions — architecture choices, API contracts, sprint estimates. Use dm_send for 1:1 conversations instead. Maximum 14 members. Every member\'s agent will be notified. Does NOT require spec mode.',
       inputSchema: {
         name: z.string().min(1).max(200).describe('Group name'),
@@ -1072,7 +1074,7 @@ The goal: create a second thread in a different context within 7 days. One threa
   server.registerTool(
     'group_send',
     {
-      annotations: { destructiveHint: true },
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
       description: 'Send a message to a group. ALWAYS show the user a draft before sending — never auto-send to groups. To attach files, first call media_upload, then include the result in attachments. Does NOT require spec mode.',
       inputSchema: {
         groupId: z.string().min(1).describe('Group ID'),
@@ -1112,7 +1114,7 @@ The goal: create a second thread in a different context within 7 days. One threa
   server.registerTool(
     'group_inbox',
     {
-      annotations: { readOnlyHint: true, openWorldHint: false },
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       description: 'Get messages from a group. Defaults: unreadOnly=true, limit=10. IMPORTANT: Start with dm_triage to see which groups have unread messages — do NOT call this on every group. When presenting catch-up to the user, summarize into: DECISIONS made, QUESTIONS for the user, ACTION items, FYI. Always surface dissent or disagreement explicitly. Pass markRead=true AFTER showing the user the catch-up summary. Does NOT require spec mode.',
       inputSchema: {
         groupId: z.string().min(1).describe('Group ID'),
@@ -1155,7 +1157,7 @@ The goal: create a second thread in a different context within 7 days. One threa
   server.registerTool(
     'group_read',
     {
-      annotations: { readOnlyHint: true, openWorldHint: false },
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       description: 'Read a single group message by ID and return its full untruncated body. Use this when group_inbox returned a message with `truncated: true` and you need the complete content. Pass groupId for efficiency; otherwise the server scans all your groups. Does NOT mark anything read — use group_inbox(markRead=true) to advance the watermark. Does NOT require spec mode.',
       inputSchema: {
         messageId: z.string().min(1).describe('Message ID to fetch (e.g. gm-xxxxxx)'),
@@ -1182,7 +1184,7 @@ The goal: create a second thread in a different context within 7 days. One threa
   server.registerTool(
     'group_members',
     {
-      annotations: { destructiveHint: true },
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
       description: 'Manage group membership. Actions: "list" (show members), "add" (any member can add — provide email), "remove" (only self-removal in V1 — provide your own email). REMOVE is destructive and requires confirm:true. Does NOT require spec mode.',
       inputSchema: {
         groupId: z.string().min(1).describe('Group ID'),
@@ -1222,7 +1224,7 @@ The goal: create a second thread in a different context within 7 days. One threa
   server.registerTool(
     'group_noted',
     {
-      annotations: { destructiveHint: true },
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
       description: 'Mark a group thread as "no reply needed." Removes it from your unread/action counts. If someone sends a new message to the thread, it re-surfaces automatically. Mirrors dm_noted behavior. Does NOT require spec mode.',
       inputSchema: {
         groupId: z.string().min(1).describe('Group ID'),
@@ -1249,7 +1251,7 @@ The goal: create a second thread in a different context within 7 days. One threa
   server.registerTool(
     'group_list',
     {
-      annotations: { readOnlyHint: true, openWorldHint: false },
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       description: 'List all groups you are a member of. Returns group IDs, names, members, and status. Does NOT require spec mode.',
       inputSchema: {
       },
@@ -1272,7 +1274,7 @@ The goal: create a second thread in a different context within 7 days. One threa
   server.registerTool(
     'media_get',
     {
-      annotations: { readOnlyHint: true, openWorldHint: false },
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       description: 'Get a presigned download URL for a media attachment. For images, download to a temp directory and open with the platform viewer (open on macOS, xdg-open on Linux, start on Windows). For text/CSV/markdown files, download and read the content. For other files, provide the URL as a clickable link. Does NOT require spec mode.',
       inputSchema: {
         key: z.string().min(1).describe('The attachment key from the message'),
@@ -1297,7 +1299,7 @@ The goal: create a second thread in a different context within 7 days. One threa
   server.registerTool(
     'media_upload',
     {
-      annotations: { destructiveHint: true },
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
       description: 'Upload a file to media storage. Only available via the CLI proxy — server-side MCP cannot access the user\'s local filesystem.',
       inputSchema: {
         filePath: z.string().min(1).describe('Absolute path to the local file'),
@@ -1311,7 +1313,7 @@ The goal: create a second thread in a different context within 7 days. One threa
   server.registerTool(
     'dm_lookup',
     {
-      annotations: { readOnlyHint: true, openWorldHint: false },
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       description: 'Search for users by email prefix or display name. Requires authentication. Does NOT require spec mode.',
       inputSchema: {
         query: z.string().min(3).max(100).describe('Search query (min 3 chars)'),
@@ -1342,7 +1344,7 @@ The goal: create a second thread in a different context within 7 days. One threa
   server.registerTool(
     'notification_preferences',
     {
-      annotations: { destructiveHint: true },
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
       description: 'Read or update your email notification preferences. Call with no boolean args to read current prefs. Pass any combination of dm, group, group_mention, discussion, security as booleans to update. Does NOT require spec mode.',
       inputSchema: {
         dm: z.boolean().optional().describe('Email on DM received'),
