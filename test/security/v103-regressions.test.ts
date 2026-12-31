@@ -123,6 +123,18 @@ describe('v1.0.3 regression rails', () => {
     expect(missing).toEqual([]);
   });
 
+  it('every tool sets all four behaviour hints', async () => {
+    const { tools } = await client.listTools();
+    expect(tools.length).toBeGreaterThan(0);
+    for (const tool of tools) {
+      const a = tool.annotations ?? {};
+      for (const hint of ['readOnlyHint', 'destructiveHint', 'idempotentHint', 'openWorldHint'] as const) {
+        expect(typeof a[hint], `${tool.name} ${hint}`).toBe('boolean');
+      }
+      expect(a.readOnlyHint && a.destructiveHint, tool.name).toBe(false);
+    }
+  });
+
   // ── PST-2026-017: writeJsonMap produces 0600 files via atomic tmp+rename ──
   it('writeJsonMap-style writes land at mode 0o600', () => {
     // Exercise the same atomic-tmp+chmod pattern as the proxy helper.
